@@ -80,3 +80,11 @@ async def async_restore_cloud(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_read_robot_identity(hass: HomeAssistant, host: str, password: str | None) -> dict[str, Any]:
     return await hass.async_add_executor_job(RobotSSH(host, password).read_identity)
+
+
+async def async_start_schedules(hass: HomeAssistant, entry: ConfigEntry, client: CongaLocal):
+    from .manager import ScheduleManager
+
+    manager = ScheduleManager(hass, entry.entry_id, client)
+    await manager.async_start()
+    return manager

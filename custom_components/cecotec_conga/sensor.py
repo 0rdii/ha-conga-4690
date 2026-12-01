@@ -120,6 +120,12 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
     async_add_entities(entities, update_before_add=True)
 
+    manager = hass.data[DOMAIN][config_entry.entry_id].get("schedules")
+    if manager is not None:
+        async_add_entities(
+            [CongaSchedulesSensor(manager, device["sn"], device.get("note_name") or "Conga") for device in devices[:1]]
+        )
+
 
 
 class CongaVacuumPlanButton(SensorEntity, CongaEntity):
@@ -254,3 +260,37 @@ def _dustbin_status(is_full: bool, lang: str) -> str:
     if is_full:
         return "Lleno" if lang == "es" else "Full"
     return "Correcto" if lang == "es" else "OK"
+
+
+class CongaSchedulesSensor(SensorEntity):
+    """Schedules and cleaning options (local mode). Its attributes feed the tablet editor."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "schedules"
+    _attr_icon = "mdi:calendar-clock"
+    _attr_should_poll = False
+
+    def __init__(self, manager, sn: str, name: str) -> None:
+        from .utils import build_device_info
+
+        self._manager = manager
+        self._attr_unique_id = f"{sn}_schedules"
+        self._attr_device_info = build_device_info(name, sn)
+
+    async def async_added_to_hass(self) -> None:
+        from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._manager.signal, self.async_write_ha_state))
+
+    @property
+    def native_value(self):
+        return sum(1 for plan in self._manager.plans if plan.get("enable"))
+
+    @property
+    def extra_state_attributes(self):
+        return {
+            "plans": self._manager.plans,
+            "rooms": self._manager.rooms(),
+            "options": self._manager.options,
+            "synced": self._manager.synced,
+        }

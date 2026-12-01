@@ -55,6 +55,11 @@
             "map": {
                 "name": "Map"
             }
+        },
+        "sensor": {
+            "schedules": {
+                "name": "Schedules"
+            }
         }
     }
 }

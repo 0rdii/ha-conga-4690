@@ -44,6 +44,11 @@ class CongaLocal(Conga):
         self._png: tuple[int, bytes] | None = None
         server.on_status = self._on_status
         server.on_map = self._on_map
+        server.on_ack = self._on_ack
+        self.robot_orders: list[dict[str, Any]] | None = None  # None = not read yet
+        self.orders_listeners: list = []
+        self.connect_listeners: list = []
+        server.on_connect = self._on_connect
 
     # --------------------------------------------------------- identity
     @property
@@ -104,6 +109,72 @@ class CongaLocal(Conga):
 
     def is_available(self) -> bool:
         return self._server.robot_connected and bool(self._shadow)
+
+    # ------------------------------------------------- robot replies
+    def _on_connect(self) -> None:
+        self.robot_orders = None
+        for listener in list(self.connect_listeners):
+            listener()
+
+    def _on_ack(self, data: dict[str, Any]) -> None:
+        if data.get("control") == "getOrder6090":
+            orders = data.get("orders")
+            if isinstance(orders, list):
+                self.robot_orders = orders
+                for listener in list(self.orders_listeners):
+                    listener(orders)
+
+    # ------------------------------------------- schedules and options
+    def query_orders(self) -> None:
+        userid = int(self._server.identity.get("userid") or self._server.identity.get("did") or 0)
+        self._server.send({"control": "getOrder6090", "userid": userid})
+
+    def write_order(self, order: dict[str, Any]) -> bool:
+        return self._server.send(order)
+
+    def delete_order(self, order_id: int) -> bool:
+        return self._server.send({"control": "deleteOrder6090", "orderid": int(order_id)})
+
+    def map_id(self) -> int:
+        return int(
+            self._server.identity.get("map_head_id")
+            or (self._map or {}).get("map_head_id")
+            or self._shadow.get("mapHeadId")
+            or 0
+        )
+
+    def room_names(self) -> dict[int, str]:
+        return {
+            int(room["id"]): str(room["name"])
+            for room in (self._map or {}).get("rooms") or []
+            if room.get("named") and isinstance(room.get("id"), int)
+        }
+
+    def clean_rooms(self, room_ids: list[int], twice: bool = False) -> None:
+        if not room_ids:
+            raise CongaError("No rooms selected")
+        if not self._server.send(
+            {"control": "setRoomClean", "ctrlValue": 1, "roomsID": [int(r) for r in room_ids], "clean_type": 1 if twice else 0}
+        ):
+            raise CongaError("The robot is not connected to the local cloud")
+        self._last_shadow_update = 0.0
+
+    def set_option(self, ctrltype: int, value: int) -> None:
+        """set_preference: 3 = clean twice, 5 = carpet turbo."""
+        if not self._server.send({"control": "set_preference", "ctrltype": int(ctrltype), "value": int(value)}):
+            raise CongaError("The robot is not connected to the local cloud")
+
+    def set_quiet(self, enabled: bool, begin_min: int, end_min: int) -> None:
+        if not self._server.send(
+            {
+                "control": "set_quiet",
+                "quiet_count": 1,
+                "quiet_list": [
+                    {"quietID": 0, "is_open": 1 if enabled else 0, "begin_time": int(begin_min), "end_time": int(end_min)}
+                ],
+            }
+        ):
+            raise CongaError("The robot is not connected to the local cloud")
 
     # -------------------------------------------------------------- map
     def _on_map(self, decoded: dict[str, Any]) -> None:

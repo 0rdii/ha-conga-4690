@@ -55,6 +55,11 @@
             "map": {
                 "name": "Mapa"
             }
+        },
+        "sensor": {
+            "schedules": {
+                "name": "Horaris"
+            }
         }
     }
 }

@@ -1,0 +1,185 @@
+"""Keeps the schedules and cleaning options in Home Assistant and the robot in step."""
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from datetime import timedelta
+
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.storage import Store
+
+from .client import CongaLocal
+from .schedules import MAX_PLANS, from_order, normalize_plan, signature, to_order
+
+_LOGGER = logging.getLogger(__name__)
+
+STORE_VERSION = 1
+SIGNAL_SCHEDULES = "cecotec_conga_schedules_{}"
+# After a change the robot is asked again to confirm what it saved.
+VERIFY_DELAY = 8
+# Wait after a connection: the robot answers getOrder6090 once it is idle.
+CONNECT_DELAY = 20
+MAX_PUSH_ATTEMPTS = 3
+
+DEFAULT_OPTIONS = {
+    "twice": False,
+    "carpet_turbo": False,
+    "quiet": False,
+    "quiet_start": "22:00",
+    "quiet_end": "08:00",
+}
+
+
+def _minutes(hhmm: str) -> int:
+    hours, minutes = str(hhmm).split(":")[:2]
+    return int(hours) * 60 + int(minutes)
+
+
+class ScheduleManager:
+    def __init__(self, hass: HomeAssistant, entry_id: str, client: CongaLocal) -> None:
+        self.hass = hass
+        self.client = client
+        self.signal = SIGNAL_SCHEDULES.format(entry_id)
+        self._store = Store(hass, STORE_VERSION, f"cecotec_conga.{entry_id}.schedules")
+        self._data: dict[str, Any] = {"initialized": False, "plans": [], "options": dict(DEFAULT_OPTIONS)}
+        self.synced: bool | None = None  # None = robot copy not read yet
+        self._push_attempts = 0
+        self._unsubs: list = []
+
+    # ---------------------------------------------------------- state
+    @property
+    def plans(self) -> list[dict[str, Any]]:
+        return list(self._data["plans"])
+
+    @property
+    def options(self) -> dict[str, Any]:
+        return {**DEFAULT_OPTIONS, **(self._data.get("options") or {})}
+
+    def rooms(self) -> list[dict[str, Any]]:
+        return [{"id": rid, "name": name} for rid, name in sorted(self.client.room_names().items())]
+
+    # ------------------------------------------------------ lifecycle
+    async def async_start(self) -> None:
+        stored = await self._store.async_load()
+        if stored:
+            self._data.update(stored)
+        self.client.orders_listeners.append(lambda orders: self.hass.add_job(self._async_on_orders, orders))
+        self.client.connect_listeners.append(lambda: self.hass.add_job(self._async_on_connect))
+        if self.client.server.robot_connected:
+            self._async_on_connect()
+        # If a change could not be confirmed (robot busy cleaning), check again later.
+        self._unsubs.append(async_track_time_interval(self.hass, self._async_recheck, timedelta(minutes=30)))
+
+    async def _async_recheck(self, _now=None) -> None:
+        if self.client.server.robot_connected and self.synced is not True:
+            self._push_attempts = 0
+            await self.hass.async_add_executor_job(self.client.query_orders)
+
+    def stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs = []
+        self.client.orders_listeners.clear()
+        self.client.connect_listeners.clear()
+
+    @callback
+    def _async_on_connect(self) -> None:
+        self._push_attempts = 0
+        self.synced = None
+        self._notify()
+        self._unsubs.append(async_call_later(self.hass, CONNECT_DELAY, self._async_after_connect))
+
+    async def _async_after_connect(self, _now=None) -> None:
+        await self.hass.async_add_executor_job(self._send_options)
+        await self.hass.async_add_executor_job(self.client.query_orders)
+
+    # ----------------------------------------------------- robot copy
+    async def _async_on_orders(self, orders: list[dict[str, Any]]) -> None:
+        if not self._data.get("initialized"):
+            # First time: adopt what the robot already has (e.g. plans made with the app).
+            room_count = len(self.client.room_names())
+            self._data["plans"] = [from_order(order, room_count) for order in orders][:MAX_PLANS]
+            self._data["initialized"] = True
+            await self._store.async_save(self._data)
+            _LOGGER.info("Imported %s schedules saved in the robot", len(self._data["plans"]))
+            self.synced = True
+            self._notify()
+            return
+
+        desired = self._desired_orders()
+        robot = {signature(order) for order in orders}
+        wanted = {signature(order["order"]) for order in desired}
+        self.synced = robot == wanted
+        self._notify()
+        if self.synced:
+            self._push_attempts = 0
+            return
+        if self._push_attempts >= MAX_PUSH_ATTEMPTS:
+            _LOGGER.warning("The robot did not keep the schedules after %s attempts", MAX_PUSH_ATTEMPTS)
+            return
+        self._push_attempts += 1
+        keep = {int(order["order"]["orderid"]) for order in desired}
+        stale = [int(order.get("orderid") or 0) for order in orders if int(order.get("orderid") or 0) not in keep]
+        await self.hass.async_add_executor_job(self._push, desired, stale)
+
+    def _desired_orders(self) -> list[dict[str, Any]]:
+        names = self.client.room_names()
+        map_id = self.client.map_id()
+        return [to_order(plan, map_id, names) for plan in self._data["plans"]]
+
+    def _push(self, desired: list[dict[str, Any]], stale: list[int]) -> None:
+        for order_id in stale:
+            self.client.delete_order(order_id)
+        for order in desired:
+            self.client.write_order(order)
+        _LOGGER.debug("Wrote %s schedules to the robot, removed %s", len(desired), len(stale))
+        self.hass.add_job(self._schedule_verify)
+
+    @callback
+    def _schedule_verify(self) -> None:
+        self._unsubs.append(
+            async_call_later(
+                self.hass, VERIFY_DELAY, lambda _now: self.hass.async_add_executor_job(self.client.query_orders)
+            )
+        )
+
+    # -------------------------------------------------------- changes
+    async def async_set_plans(self, plans: list[dict[str, Any]]) -> None:
+        names = self.client.room_names()
+        normalized = [normalize_plan(plan, names) for plan in plans][:MAX_PLANS]
+        ids = [plan["orderid"] for plan in normalized]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Two schedules have the same id")
+        self._data["plans"] = normalized
+        self._data["initialized"] = True
+        await self._store.async_save(self._data)
+        self.synced = False
+        self._push_attempts = 0
+        self._notify()
+        if self.client.server.robot_connected:
+            # Ask what the robot has first, so removed plans are deleted there too.
+            await self.hass.async_add_executor_job(self.client.query_orders)
+
+    async def async_set_options(self, **changes: Any) -> None:
+        options = self.options
+        options.update({k: v for k, v in changes.items() if v is not None})
+        self._data["options"] = options
+        await self._store.async_save(self._data)
+        self._notify()
+        if self.client.server.robot_connected:
+            await self.hass.async_add_executor_job(self._send_options)
+
+    def _send_options(self) -> None:
+        if not self.client.server.robot_connected:
+            return
+        options = self.options
+        self.client.set_option(3, 1 if options["twice"] else 0)
+        self.client.set_option(5, 1 if options["carpet_turbo"] else 0)
+        self.client.set_quiet(bool(options["quiet"]), _minutes(options["quiet_start"]), _minutes(options["quiet_end"]))
+
+    @callback
+    def _notify(self) -> None:
+        async_dispatcher_send(self.hass, self.signal)

@@ -75,3 +75,57 @@ create_room_plan:
       required: false
       selector:
         text:
+
+set_schedules:
+  name: Set schedules (local mode)
+  description: Replace the cleaning schedules. They are saved in Home Assistant and copied into the robot, which runs them on its own.
+  fields:
+    plans:
+      name: Plans
+      description: 'List of plans: name, time "HH:MM", days (lun..dom), rooms (ids or names, empty = whole house), fan 0-3, water 10-13, twice, enable.'
+      required: true
+      selector:
+        object:
+
+clean_rooms:
+  name: Clean rooms (local mode)
+  description: Clean the given rooms now.
+  fields:
+    rooms:
+      name: Rooms
+      description: Room ids or names from the robot map.
+      required: true
+      selector:
+        object:
+    twice:
+      name: Twice
+      description: Clean each room twice.
+      default: false
+      selector:
+        boolean:
+
+set_cleaning_options:
+  name: Set cleaning options (local mode)
+  description: Options stored in the robot and in Home Assistant.
+  fields:
+    twice:
+      name: Clean twice
+      selector:
+        boolean:
+    carpet_turbo:
+      name: Turbo on carpets
+      selector:
+        boolean:
+    quiet:
+      name: Do not disturb
+      description: Silence the robot voice during the quiet hours.
+      selector:
+        boolean:
+    quiet_start:
+      name: Quiet hours start
+      selector:
+        time:
+    quiet_end:
+      name: Quiet hours end
+      selector:
+        time:

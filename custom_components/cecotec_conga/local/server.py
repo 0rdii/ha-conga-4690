@@ -121,6 +121,8 @@ class LocalCloudServer:
         on_status: Callable[[dict[str, Any]], None] | None = None,
         on_map: Callable[[dict[str, Any]], None] | None = None,
         on_identity: Callable[[dict[str, Any]], None] | None = None,
+        on_ack: Callable[[dict[str, Any]], None] | None = None,
+        on_connect: Callable[[], None] | None = None,
     ) -> None:
         self._cert_path = cert_path
         self._key_path = key_path
@@ -128,6 +130,8 @@ class LocalCloudServer:
         self.on_status = on_status
         self.on_map = on_map
         self.on_identity = on_identity
+        self.on_ack = on_ack
+        self.on_connect = on_connect
         self._ctx: ssl.SSLContext | None = None
         self._listeners: list[socket.socket] = []
         self._robot: ssl.SSLSocket | None = None
@@ -387,6 +391,11 @@ class LocalCloudServer:
             self._reply(conn, self._login_response(trace))
             _LOGGER.debug("Robot logged in to the local cloud")
             self._startup_queries()
+            if self.on_connect:
+                try:
+                    self.on_connect()
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Connect callback failed")
             return
         if service == "heart-beat":
             self._reply(conn, {"code": 0, "traceId": trace, "service": "heart-beat", "result": _now_ms()})
@@ -398,6 +407,9 @@ class LocalCloudServer:
         except json.JSONDecodeError:
             parsed = {}
         data = parsed.get("data") if isinstance(parsed, dict) else None
+        if not isinstance(data, dict) and isinstance(parsed, dict) and parsed.get("control"):
+            # Some replies carry the fields at the top level of the content.
+            data = parsed
 
         # Acknowledge first, then react: the robot waits for the reply.
         if service.endswith("device/report_data"):
@@ -414,6 +426,11 @@ class LocalCloudServer:
             )
             if isinstance(data, dict) and ("workMode" in data or data.get("control") in ("status", "get_status")):
                 self._apply_status(data)
+            if isinstance(data, dict) and data.get("control") and self.on_ack:
+                try:
+                    self.on_ack(data)
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Ack callback failed")
             return
         self._reply(conn, {"code": 0, "traceId": trace, "service": service.split("?")[0], "result": True})
 

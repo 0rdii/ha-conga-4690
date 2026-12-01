@@ -65,12 +65,14 @@ async def async_setup_entry(hass, entry):
     if is_local:
         # Local mode: Home Assistant replaces the Cecotec cloud; the robot
         # connects here by itself, so setup never waits for it.
-        from .local import async_create_local_client
+        from .local import async_create_local_client, async_start_schedules
 
         conga_client = await async_create_local_client(hass, entry)
         devices = entry.data.get(CONF_DEVICES) or conga_client.list_vacuums()
         plans = conga_client.list_plans()
+        schedules = await async_start_schedules(hass, entry, conga_client)
     else:
+        schedules = None
         conga_client = Conga(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
         devices = entry.data["devices"]
         try:
@@ -93,6 +95,7 @@ async def async_setup_entry(hass, entry):
         "devices": devices,
         "dustbin_meter": dustbin_meter,
         "plans": plans,
+        "schedules": schedules,
         "lastTimeSync": 0,
         "lastFirmwareCheck": 0,
         "latestFirmwareVersion": False,
@@ -129,6 +132,9 @@ async def async_setup_entry(hass, entry):
             schema=CREATE_ROOM_PLAN_SCHEMA,
         )
 
+    if schedules is not None:
+        _async_register_local_services(hass)
+
     hass.data[DOMAIN][entry.entry_id]["platforms"] = platforms
     await hass.config_entries.async_forward_entry_setups(entry, platforms)
     return True
@@ -140,11 +146,16 @@ async def async_unload_entry(hass, entry):
     unload_ok = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unload_ok:
         conga_data = hass.data[DOMAIN].pop(entry.entry_id, {})
+        if conga_data.get("schedules") is not None:
+            conga_data["schedules"].stop()
         controller = conga_data.get("controller")
         if controller is not None:
             await hass.async_add_executor_job(controller.close)
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_CREATE_ROOM_PLAN)
+        if not any(d.get("schedules") for d in hass.data[DOMAIN].values()):
+            for service in LOCAL_SERVICES:
+                hass.services.async_remove(DOMAIN, service)
     return unload_ok
 
 
@@ -195,3 +206,82 @@ def _parse_day_time(value):
     if not 0 <= hour <= 23 or not 0 <= minute <= 59:
         raise vol.Invalid("time must use HH:MM format")
     return hour * 60 + minute
+
+
+# ---------------------------------------------------------------- local mode
+SERVICE_SET_SCHEDULES = "set_schedules"
+SERVICE_CLEAN_ROOMS = "clean_rooms"
+SERVICE_SET_CLEANING_OPTIONS = "set_cleaning_options"
+LOCAL_SERVICES = (SERVICE_SET_SCHEDULES, SERVICE_CLEAN_ROOMS, SERVICE_SET_CLEANING_OPTIONS)
+
+_TIME = vol.Match(r"^\d{1,2}:\d{2}(:\d{2})?$")
+SET_SCHEDULES_SCHEMA = vol.Schema(
+    {
+        vol.Required("plans"): [
+            vol.Schema(
+                {
+                    vol.Optional("id"): cv.string,
+                    vol.Optional("orderid"): vol.Coerce(int),
+                    vol.Required("name"): cv.string,
+                    vol.Optional("enable", default=True): cv.boolean,
+                    vol.Required("time"): _TIME,
+                    vol.Optional("days", default=[]): [cv.string],
+                    vol.Optional("rooms", default=[]): [vol.Any(int, cv.string)],
+                    vol.Optional("fan", default=2): vol.All(vol.Coerce(int), vol.Range(min=0, max=3)),
+                    vol.Optional("water", default=10): vol.All(vol.Coerce(int), vol.Range(min=10, max=13)),
+                    vol.Optional("twice", default=False): cv.boolean,
+                },
+                extra=vol.REMOVE_EXTRA,
+            )
+        ],
+    }
+)
+CLEAN_ROOMS_SCHEMA = vol.Schema(
+    {
+        vol.Required("rooms"): [vol.Any(int, cv.string)],
+        vol.Optional("twice", default=False): cv.boolean,
+    }
+)
+SET_CLEANING_OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("twice"): cv.boolean,
+        vol.Optional("carpet_turbo"): cv.boolean,
+        vol.Optional("quiet"): cv.boolean,
+        vol.Optional("quiet_start"): _TIME,
+        vol.Optional("quiet_end"): _TIME,
+    }
+)
+
+
+def _local_managers(hass):
+    return [d["schedules"] for d in hass.data.get(DOMAIN, {}).values() if isinstance(d, dict) and d.get("schedules")]
+
+
+def _async_register_local_services(hass):
+    if hass.services.has_service(DOMAIN, SERVICE_SET_SCHEDULES):
+        return
+
+    async def async_set_schedules(call):
+        for manager in _local_managers(hass):
+            await manager.async_set_plans(call.data["plans"])
+
+    async def async_clean_rooms(call):
+        for manager in _local_managers(hass):
+            names = {v.lower(): k for k, v in manager.client.room_names().items()}
+            ids = []
+            for room in call.data["rooms"]:
+                if isinstance(room, int) or str(room).isdigit():
+                    ids.append(int(room))
+                elif str(room).lower() in names:
+                    ids.append(names[str(room).lower()])
+            await hass.async_add_executor_job(manager.client.clean_rooms, ids, call.data["twice"])
+
+    async def async_set_cleaning_options(call):
+        for manager in _local_managers(hass):
+            await manager.async_set_options(**call.data)
+
+    hass.services.async_register(DOMAIN, SERVICE_SET_SCHEDULES, async_set_schedules, schema=SET_SCHEDULES_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_CLEAN_ROOMS, async_clean_rooms, schema=CLEAN_ROOMS_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_SET_CLEANING_OPTIONS, async_set_cleaning_options, schema=SET_CLEANING_OPTIONS_SCHEMA
+    )
