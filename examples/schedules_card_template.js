@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 6) {
+if (!window.__rbEd || window.__rbEd.v !== 7) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
     return { toPx, toM };
   };
   const ed = {
-    v: 6, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 7, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -61,6 +61,17 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
       if (!this._onResize) { this._onResize = () => { if (this.el) this.place(); }; addEventListener('resize', this._onResize); }
       this.place();
       this.render();
+      if (!this._tick) this._tick = setInterval(() => this.refresh(), 2000);
+    },
+    refresh() {
+      if (!this.el) { clearInterval(this._tick); this._tick = null; return; }
+      const st = H().states[MAPE], key = (st ? st.state : '') + '#' + ((H().states[SENS] || {}).last_updated || '');
+      if (key === this._seen) return;
+      this._seen = key;
+      // Don't redraw under the user's finger or while typing.
+      const typing = this.el.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+      if (this.busy || typing || (this.mtool && this.mpts.length)) return;
+      this.render();
     },
     place() {
       const a = this.area();
@@ -94,10 +105,13 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
       this.render();
     },
     async callSvc(svc, data, ok) {
-      this.msg = 'Guardando…'; this.render();
-      try { await H().callService('cecotec_conga', svc, data); this.msg = ok; }
+      this.msg = 'Guardando…'; this.busy = true; this.render();
+      let done = false;
+      try { await H().callService('cecotec_conga', svc, data); this.msg = ok; done = true; }
       catch (e) { this.msg = '⚠️ ' + (e && e.message ? e.message : 'Error'); }
+      this.busy = false;
       setTimeout(() => this.render(), 300);
+      return done;
     },
     clean(p) { const c = Object.assign({}, p); delete c._rooms; return c; },
     async save() {
@@ -157,7 +171,20 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
       if (this.mtool === 'wall' || this.mtool === 'split') return [p, q];
       return [p, [q[0], p[1]], q, [p[0], q[1]]];
     },
-    curZones() { return (mapA().zones || []).map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m })); },
+    zsig(zs) { return (zs || []).map(z => z.kind + ':' + z.points_m.map(p => p.map(v => Number(v).toFixed(2)).join(',')).join(';')).join('|'); },
+    curZones() {
+      const fromMap = (mapA().zones || []).map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m }));
+      // Right after a save the map may still show the old list: use what was sent.
+      const loc = this.zLocal;
+      if (loc && Date.now() - loc.t < 120000 && this.zsig(loc.zones) !== this.zsig(fromMap)) return loc.zones.map(z => Object.assign({}, z));
+      this.zLocal = null;
+      return fromMap;
+    },
+    async putZones(zones, ok) {
+      if (this.busy) return;
+      if (await this.callSvc('set_zones', { zones }, ok)) this.zLocal = { zones, t: Date.now() };
+      this.render();
+    },
     async saveShape() {
       if (this.mpts.length < 2) { this.msg = '⚠️ Toca dos puntos en el mapa'; this.render(); return; }
       if (this.mtool === 'split') {
@@ -168,14 +195,14 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
         const kind = this.mtool === 'nomop' ? 'nomop' : 'nogo';
         const zones = this.curZones();
         zones.push({ kind, name: this.mtool === 'wall' ? 'Pared' : (kind === 'nomop' ? 'Sin fregar' : 'Prohibida'), points_m: this.zonePoints() });
-        await this.callSvc('set_zones', { zones }, '✔ Guardado en el robot');
+        await this.putZones(zones, '✔ Guardado en el robot');
       }
       this.mtool = null; this.mpts = [];
       [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
     },
     async delZone(i) {
       const zones = this.curZones().filter((_, k) => k !== i);
-      await this.callSvc('set_zones', { zones }, '✔ Zona borrada del robot');
+      await this.putZones(zones, '✔ Borrado del robot');
       [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
     },
     async renameRoom(id) {
@@ -198,7 +225,7 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
       if (!st || !A.calibration_points) return '<div style="padding:30px;color:var(--secondary-text-color)">El mapa todavía no ha llegado del robot.</div>';
       const tf = affine(A.calibration_points), W = A.width, Hh = A.height;
       const pts = ps => ps.map(p => tf.toPx(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join(' ');
-      let shapes = (A.zones || []).map((z, i) => {
+      let shapes = this.curZones().map((z, i) => {
         const col = z.kind === 'nomop' ? '#4fb5a8' : '#e07a73';
         return z.points_m.length === 2
           ? `<polyline points="${pts(z.points_m)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round"/>`
@@ -245,7 +272,7 @@ if (!window.__rbEd || window.__rbEd.v !== 6) {
             <div onpointerup="window.__rbEd.save()" style="cursor:pointer;padding:12px 22px;border-radius:12px;background:#4f8fd6;color:#fff;font-weight:700;display:flex;gap:6px;align-items:center"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar</div>
           </div>`;
       } else if (this.tab === 'map') {
-        const A = mapA(); const mrooms = A.rooms || rooms; const zones = A.zones || [];
+        const A = mapA(); const mrooms = A.rooms || rooms; const zones = this.curZones();
         const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Dividir habitación', 'mdi:content-cut', '#d4a95f']];
         const help = { wall: 'Toca el principio y el final de la pared en el mapa.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación y toca dos puntos para la línea de corte.' };
         const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
