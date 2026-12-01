@@ -17,13 +17,14 @@ import zlib
 
 # colores de la interfaz (tema claro, index.html): habitaciones --r1..--r8, paredes --ink,
 # base/robot --accent, paredes virtuales --critical. Fondo (celda desconocida) transparente.
-ROOM_COLORS = ["#d9efe9", "#f4ecda", "#e6e9f5", "#e3efdd", "#dcecf1", "#ece5f3", "#edf1ef", "#f3e1e3"]
-FLOOR = "#edf1ef"          # suelo sin habitación con nombre (segmentos temporales)
-WALL = "#171c1b"
-ACCENT = "#0e9c86"
-ACCENT_DARK = "#096251"
+# cecotec_conga: dark palette, to match the dark Home Assistant dashboards.
+ROOM_COLORS = ["#2f5d57", "#5c4f33", "#3f4a6b", "#3f5a3a", "#2f566b", "#56426b", "#4a4f55", "#6b3f45"]
+FLOOR = "#3a3d42"          # suelo sin habitación con nombre (segmentos temporales)
+WALL = "#cfd6d4"
+ACCENT = "#4f8fd6"
+ACCENT_DARK = "#2b5f9e"
 CRITICAL = "#d76a5a"
-TRAIL = "#0e9c86"
+TRAIL = "#7fb2ec"
 TARGET_PX = 800            # lado mayor aproximado de la imagen
 
 
