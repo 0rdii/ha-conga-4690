@@ -216,6 +216,9 @@ SERVICE_SET_ZONES = "set_zones"
 SERVICE_UPDATE_ROOM = "update_room"
 SERVICE_MERGE_ROOMS = "merge_rooms"
 SERVICE_SPLIT_ROOM = "split_room"
+SERVICE_DELETE_ROOM = "delete_room"
+SERVICE_DELETE_MAP = "delete_map"
+SERVICE_START_MAPPING = "start_mapping"
 LOCAL_SERVICES = (
     SERVICE_SET_SCHEDULES,
     SERVICE_CLEAN_ROOMS,
@@ -224,6 +227,9 @@ LOCAL_SERVICES = (
     SERVICE_UPDATE_ROOM,
     SERVICE_MERGE_ROOMS,
     SERVICE_SPLIT_ROOM,
+    SERVICE_DELETE_ROOM,
+    SERVICE_DELETE_MAP,
+    SERVICE_START_MAPPING,
 )
 _POINT = vol.All(vol.ExactSequence([vol.Coerce(float), vol.Coerce(float)]))
 SET_ZONES_SCHEMA = vol.Schema(
@@ -248,7 +254,16 @@ UPDATE_ROOM_SCHEMA = vol.Schema(
     }
 )
 MERGE_ROOMS_SCHEMA = vol.Schema({vol.Required("rooms"): vol.All([vol.Coerce(int)], vol.Length(min=2))})
-SPLIT_ROOM_SCHEMA = vol.Schema({vol.Required("room"): vol.Coerce(int), vol.Required("start"): _POINT, vol.Required("end"): _POINT})
+SPLIT_ROOM_SCHEMA = vol.Schema(
+    {
+        vol.Required("room"): vol.Coerce(int),
+        vol.Required("start"): _POINT,
+        vol.Required("end"): _POINT,
+        vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=20)),
+    }
+)
+DELETE_ROOM_SCHEMA = vol.Schema({vol.Required("room"): vol.Coerce(int), vol.Required("into"): vol.Coerce(int)})
+EMPTY_SCHEMA = vol.Schema({})
 
 _TIME = vol.Match(r"^\d{1,2}:\d{2}(:\d{2})?$")
 SET_SCHEDULES_SCHEMA = vol.Schema(
@@ -338,10 +353,25 @@ def _async_register_local_services(hass):
     async def async_split_room(call):
         for manager in _local_managers(hass):
             await hass.async_add_executor_job(
-                manager.client.split_room, call.data["room"], call.data["start"], call.data["end"]
+                manager.client.split_room, call.data["room"], call.data["start"], call.data["end"], call.data.get("name")
             )
+
+    async def async_delete_room(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.delete_room, call.data["room"], call.data["into"])
+
+    async def async_delete_map(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.delete_map)
+
+    async def async_start_mapping(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.start_mapping)
 
     hass.services.async_register(DOMAIN, SERVICE_SET_ZONES, async_set_zones, schema=SET_ZONES_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_UPDATE_ROOM, async_update_room, schema=UPDATE_ROOM_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_MERGE_ROOMS, async_merge_rooms, schema=MERGE_ROOMS_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_SPLIT_ROOM, async_split_room, schema=SPLIT_ROOM_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_DELETE_ROOM, async_delete_room, schema=DELETE_ROOM_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_DELETE_MAP, async_delete_map, schema=EMPTY_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_START_MAPPING, async_start_mapping, schema=EMPTY_SCHEMA)

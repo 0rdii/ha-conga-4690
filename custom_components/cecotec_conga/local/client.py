@@ -19,6 +19,7 @@ from ..conga import (
     Device,
     _device_ctrl_data,
 )
+from .mapdecode import CLEANED_OFFSET
 from .mapimage import render_png
 from .server import LocalCloudServer
 
@@ -27,6 +28,8 @@ _LOGGER = logging.getLogger(__name__)
 ZONES_MIN_GAP = 5.0  # seconds between two set_virwall
 ZONES_SETTLE = 8.0  # map frames older than this after a change are ignored (they lag)
 ZONES_MAX_TRIES = 3
+MAPPING_SAVE_WINDOW = 4 * 3600  # a new map reported this long after "map again" is kept
+NEW_ROOM_WINDOW = 120  # seconds to wait for the room a split creates
 
 STATUS_POLL_SECONDS = 10
 # The robot map comes mirrored compared to the house: flip it horizontally.
@@ -59,6 +62,10 @@ class CongaLocal(Conga):
         self._zones_tries = 0
         self._zones_last_sent = 0.0
         self._zones_lock = threading.RLock()
+        self._pending_room_name: dict[str, Any] | None = None
+        self._mapping_started = 0.0
+        self._mapping_replace = 0
+        self._last_save_sent = 0.0
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -134,6 +141,9 @@ class CongaLocal(Conga):
             listener()
 
     def _on_ack(self, data: dict[str, Any]) -> None:
+        if data.get("control") == "noticeSaveMap":
+            self._on_new_map_notice(data)
+            return
         if data.get("control") == "getOrder6090":
             orders = data.get("orders")
             if isinstance(orders, list):
@@ -203,6 +213,7 @@ class CongaLocal(Conga):
             if z.get("kind") in ("nogo", "nomop") and z.get("points_m")
         ]
         self._zones_from_frame(zones)
+        self._name_new_room(decoded)
         # Room names and ids come from the robot's own map in local mode.
         rooms = {
             str(room["name"]): int(room["id"])
@@ -236,15 +247,22 @@ class CongaLocal(Conga):
             _LOGGER.debug("Map render failed: %s", exc)
             return self._png[1] if self._png else None
         self._png = (version, png)
+        neighbors = self._room_neighbors(decoded)
         # What a dashboard needs to turn taps on the image into robot metres.
         self._map_attrs = {
             "calibration_points": attrs.get("calibration_points"),
             "width": attrs.get("width"),
             "height": attrs.get("height"),
             "rooms": [
-                {"id": r["id"], "name": r["name"], "material": r.get("material"), "type": r.get("type")}
-                for r in decoded.get("rooms") or []
-                if r.get("named")
+                {
+                    "id": r["id"],
+                    "name": r["name"],
+                    "named": bool(r.get("named")),
+                    "material": r.get("material"),
+                    "type": r.get("type"),
+                    "neighbors": neighbors.get(r["id"], []),
+                }
+                for r in self._real_rooms(decoded)
             ],
         }
         return png
@@ -378,9 +396,7 @@ class CongaLocal(Conga):
     def update_rooms(self, changes: dict[int, dict[str, Any]]) -> None:
         """Rename rooms or change their floor type (setPlanData6090 takes the full list)."""
         info = []
-        for room in (self._map or {}).get("rooms") or []:
-            if not room.get("named"):
-                continue
+        for room in self._real_rooms(self._map or {}):
             change = changes.get(int(room["id"]), {})
             info.append(
                 {
@@ -400,7 +416,13 @@ class CongaLocal(Conga):
         self._send({"control": "mergeRoom", "mapId": self.map_id(), "roomsId": [int(r) for r in room_ids]})
         self._server.request_map()
 
-    def split_room(self, room_id: int, start: list[float], end: list[float]) -> None:
+    def split_room(self, room_id: int, start: list[float], end: list[float], name: str | None = None) -> None:
+        if name:
+            self._pending_room_name = {
+                "before": {int(r["id"]) for r in self._real_rooms(self._map or {})},
+                "name": str(name),
+                "until": time.monotonic() + NEW_ROOM_WINDOW,
+            }
         self._send(
             {
                 "control": "splitRoom",
@@ -413,3 +435,109 @@ class CongaLocal(Conga):
             }
         )
         self._server.request_map()
+
+    def delete_room(self, room_id: int, into_id: int) -> None:
+        """The robot has no "delete room": its floor joins a neighbouring room."""
+        self.merge_rooms([int(into_id), int(room_id)])
+
+    def delete_map(self) -> None:
+        """Delete the robot's current map (selectMapPlan type 2)."""
+        map_id = self.map_id()
+        if not map_id:
+            raise CongaError("The robot has no map to delete")
+        self._send({"control": "selectMapPlan", "mapid": map_id, "planid": 0, "type": 2})
+        with self._zones_lock:
+            self._zones = []
+            self._zones_wanted = None
+        self._server.request_map()
+
+    def start_mapping(self) -> None:
+        """Explore the house and build a new map (set_mode type 7).
+
+        When the robot finishes it asks whether to keep the new map
+        (noticeSaveMap); because this run was asked for, it is kept and
+        replaces the current one.
+        """
+        self._mapping_replace = self.map_id()
+        self._mapping_started = time.monotonic()
+        self._send({"control": "set_mode", "mapid": 0, "type": 7, "value": 1})
+
+    def _on_new_map_notice(self, data: dict[str, Any]) -> None:
+        now = time.monotonic()
+        if not self._mapping_started or now - self._mapping_started > MAPPING_SAVE_WINDOW:
+            # A temporary map after the robot got lost: leave it to the robot.
+            _LOGGER.debug("Robot reports an unsaved map (%s); not asked for, ignored", data.get("mapType"))
+            return
+        if now - self._last_save_sent < 20:
+            return  # the robot repeats the notice every few seconds
+        self._last_save_sent = now
+        _LOGGER.info("Saving the new map the robot just built")
+        self._server.send({"control": "setSaveMap", "replaceMapId": int(self._mapping_replace or 0), "isSave": 1})
+        self._mapping_started = 0.0
+        self._server.request_map()
+
+    # ------------------------------------------------------------ rooms
+    @staticmethod
+    def _real_rooms(decoded: dict[str, Any]) -> list[dict[str, Any]]:
+        """Rooms of the map, also new ones without a name yet (not the cleaned-area segments)."""
+        return [r for r in decoded.get("rooms") or [] if r.get("named") or int(r["id"]) < CLEANED_OFFSET]
+
+    @staticmethod
+    def _room_neighbors(decoded: dict[str, Any]) -> dict[int, list[int]]:
+        """Rooms that touch each other (merge needs neighbours), from the room grid."""
+        try:
+            import base64
+
+            cells = base64.b64decode(decoded.get("cells_b64") or "")
+            w, h = int(decoded["bbox"][2]), int(decoded["bbox"][3])
+        except Exception:  # noqa: BLE001
+            return {}
+        if len(cells) < w * h:
+            return {}
+
+        def room(v: int) -> int:
+            if v in (0, 1, 255):
+                return 0
+            return v - CLEANED_OFFSET if v >= CLEANED_OFFSET and v - CLEANED_OFFSET > 0 else v
+
+        pairs: set[tuple[int, int]] = set()
+        reach = 3  # cells: a thin door frame or wall line between two rooms
+        for y in range(0, h):
+            row = y * w
+            for x in range(0, w):
+                a = room(cells[row + x])
+                if not a:
+                    continue
+                for dx, dy in ((reach, 0), (0, reach), (1, 0), (0, 1)):
+                    nx, ny = x + dx, y + dy
+                    if nx >= w or ny >= h:
+                        continue
+                    b = room(cells[ny * w + nx])
+                    if b and b != a:
+                        pairs.add((min(a, b), max(a, b)))
+        result: dict[int, list[int]] = {}
+        for a, b in pairs:
+            result.setdefault(a, []).append(b)
+            result.setdefault(b, []).append(a)
+        return {k: sorted(v) for k, v in result.items()}
+
+    def _name_new_room(self, decoded: dict[str, Any]) -> None:
+        pending = self._pending_room_name
+        if not pending:
+            return
+        if time.monotonic() > pending["until"]:
+            self._pending_room_name = None
+            return
+        new = sorted(int(r["id"]) for r in self._real_rooms(decoded) if int(r["id"]) not in pending["before"])
+        if not new:
+            return
+        self._pending_room_name = None
+        timer = threading.Timer(1, self._rename_quietly, args=(new[0], pending["name"]))
+        timer.daemon = True
+        timer.start()
+
+    def _rename_quietly(self, room_id: int, name: str) -> None:
+        try:
+            self.update_rooms({room_id: {"name": name}})
+        except CongaError as exc:
+            _LOGGER.debug("Could not name the new room: %s", exc)

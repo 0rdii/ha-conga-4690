@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 7) {
+if (!window.__rbEd || window.__rbEd.v !== 8) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 7) {
     return { toPx, toM };
   };
   const ed = {
-    v: 7, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 8, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -52,7 +52,7 @@ if (!window.__rbEd || window.__rbEd.v !== 7) {
       if (this.tab === 'plans') this.pick(idx == null ? (plans.length ? 0 : -1) : idx, true);
       this.opts = Object.assign({}, attrs().options || {});
       this.roomSel = []; this.msg = '';
-      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = [];
+      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null;
       if (!this.el) {
         this.el = document.createElement('div');
         this.el.id = '__rbEditor';
@@ -190,14 +190,16 @@ if (!window.__rbEd || window.__rbEd.v !== 7) {
       if (this.mtool === 'split') {
         if (!this.mroom) { this.msg = '⚠️ Elige la habitación a dividir'; this.render(); return; }
         const [a, b] = this.mpts;
-        await this.callSvc('split_room', { room: this.mroom, start: a, end: b }, '✔ Enviado. El robot devolverá el mapa con la habitación dividida.');
+        const inp = this.el.querySelector('#rbNewRoom'); const nm = inp && inp.value.trim();
+        const data = { room: this.mroom, start: a, end: b }; if (nm) data.name = nm;
+        await this.callSvc('split_room', data, '✔ Enviado. En unos segundos aparecerá la nueva habitación' + (nm ? ' «' + nm + '»' : '') + '. Si el nombre ha caído en la parte equivocada, cámbialo abajo.');
       } else {
         const kind = this.mtool === 'nomop' ? 'nomop' : 'nogo';
         const zones = this.curZones();
         zones.push({ kind, name: this.mtool === 'wall' ? 'Pared' : (kind === 'nomop' ? 'Sin fregar' : 'Prohibida'), points_m: this.zonePoints() });
         await this.putZones(zones, '✔ Guardado en el robot');
       }
-      this.mtool = null; this.mpts = [];
+      this.mtool = null; this.mpts = []; this.newRoomName = '';
       [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
     },
     async delZone(i) {
@@ -218,6 +220,19 @@ if (!window.__rbEd || window.__rbEd.v !== 7) {
       if (this.mergeSel.length < 2) { this.msg = '⚠️ Elige dos habitaciones que se toquen'; this.render(); return; }
       await this.callSvc('merge_rooms', { rooms: this.mergeSel }, '✔ Enviado. El robot devolverá el mapa con las habitaciones unidas.');
       this.mergeSel = [];
+      [4000, 10000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    askDelRoom(id) { this.delRoom = this.delRoom === id ? null : id; this.confirm = null; this.msg = ''; this.render(); },
+    async doDelRoom(into) {
+      const id = this.delRoom; this.delRoom = null;
+      await this.callSvc('delete_room', { room: id, into }, '✔ Enviado. El espacio de la habitación pasa a la que has elegido.');
+      [4000, 10000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    askMap(kind) { this.confirm = this.confirm === kind ? null : kind; this.delRoom = null; this.msg = ''; this.render(); },
+    async doMap() {
+      const kind = this.confirm; this.confirm = null;
+      if (kind === 'delmap') await this.callSvc('delete_map', {}, '✔ Mapa borrado del robot.');
+      else if (kind === 'remap') await this.callSvc('start_mapping', {}, '✔ Rufus ha salido a hacer el mapa nuevo. Cuando vuelva a la base se guardará solo.');
       [4000, 10000].forEach(t => setTimeout(() => this.render(), t));
     },
     mapView() {
@@ -273,25 +288,47 @@ if (!window.__rbEd || window.__rbEd.v !== 7) {
           </div>`;
       } else if (this.tab === 'map') {
         const A = mapA(); const mrooms = A.rooms || rooms; const zones = this.curZones();
-        const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Dividir habitación', 'mdi:content-cut', '#d4a95f']];
-        const help = { wall: 'Toca el principio y el final de la pared en el mapa.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación y toca dos puntos para la línea de corte.' };
+        const rname = id => (mrooms.find(r => r.id === id) || {}).name || ('Habitación ' + id);
+        const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Nueva habitación', 'mdi:vector-square-plus', '#d4a95f']];
+        const help = { wall: 'Toca el principio y el final de la pared en el mapa.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
         const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
-        const splitRooms = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>` : '';
+        const btnS = (bg, col) => `cursor:pointer;height:44px;padding:0 16px;border-radius:12px;background:${bg};color:${col || '#fff'};font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px`;
+        const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>
+            <input id="rbNewRoom" placeholder="Nombre de la habitación nueva" maxlength="20" value="${esc(this.newRoomName || '')}" oninput="window.__rbEd.newRoomName=this.value" style="height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:15px;padding:0 12px">` : '';
+        const toolPanel = this.mtool ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitBox}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Crear habitación' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : '';
         const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${z.points_m.length === 2 ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || (z.points_m.length === 2 ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
-        const roomList = mrooms.map(r => `<div style="display:flex;align-items:center;gap:6px"><div onpointerup="window.__rbEd.toggleMerge(${r.id})" title="Unir" style="cursor:pointer;width:30px;height:30px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:${this.mergeSel.includes(r.id) ? '#9b6fb5' : 'rgba(255,255,255,.08)'}"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:18px"></ha-icon></div><input id="rbRoom${r.id}" value="${esc(r.name)}" maxlength="20" style="flex:1;min-width:0;height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:14px;padding:0 10px"><select id="rbMat${r.id}" style="height:36px;border-radius:10px;background:#2a2a2a;color:var(--primary-text-color);border:1px solid rgba(255,255,255,.15)">${MAT.map(m => `<option value="${m[0]}" ${(r.material || 1) === m[0] ? 'selected' : ''}>${m[1]}</option>`).join('')}</select><div onpointerup="window.__rbEd.renameRoom(${r.id})" style="cursor:pointer;padding:8px 10px;border-radius:10px;background:rgba(79,143,214,.25);font-size:13px;font-weight:700">Guardar</div></div>`).join('');
-        body = `<div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(0,1fr) 360px'};gap:14px;flex:1;min-height:0;padding:0 14px 12px;overflow:auto">
-          <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        const delPanel = r => {
+          const nb = (r.neighbors && r.neighbors.length ? r.neighbors : mrooms.filter(x => x.id !== r.id).map(x => x.id)).filter(id => id !== r.id);
+          return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px;margin:2px 0 6px 36px;border-radius:12px;background:rgba(224,122,115,.08);border:1px solid rgba(224,122,115,.3)">
+            <div style="font-size:13px">El robot no deja un hueco sin habitación: el suelo de <b>${esc(r.name)}</b> pasará a formar parte de la habitación que elijas.</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">${nb.map(id => `<div onpointerup="window.__rbEd.doDelRoom(${id})" style="${btnS('rgba(224,122,115,.25)', '#f0a39d')};height:38px;font-size:13px">Unir a ${esc(rname(id))}</div>`).join('')}<div onpointerup="window.__rbEd.askDelRoom(${r.id})" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:38px;font-size:13px">Cancelar</div></div></div>`;
+        };
+        const roomList = mrooms.map(r => `<div style="display:flex;align-items:center;gap:6px"><div onpointerup="window.__rbEd.toggleMerge(${r.id})" title="Unir" style="cursor:pointer;width:30px;height:36px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:${this.mergeSel.includes(r.id) ? '#9b6fb5' : 'rgba(255,255,255,.08)'}"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:18px"></ha-icon></div><input id="rbRoom${r.id}" value="${esc(r.named === false ? '' : r.name)}" placeholder="${esc(r.name)} (sin nombre)" maxlength="20" style="flex:1;min-width:0;height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:14px;padding:0 10px"><select id="rbMat${r.id}" style="height:36px;border-radius:10px;background:#2a2a2a;color:var(--primary-text-color);border:1px solid rgba(255,255,255,.15)">${MAT.map(m => `<option value="${m[0]}" ${(r.material || 1) === m[0] ? 'selected' : ''}>${m[1]}</option>`).join('')}</select><div onpointerup="window.__rbEd.renameRoom(${r.id})" style="cursor:pointer;padding:9px 10px;border-radius:10px;background:rgba(79,143,214,.25);font-size:13px;font-weight:700">Guardar</div><div onpointerup="window.__rbEd.askDelRoom(${r.id})" title="Eliminar" style="cursor:pointer;width:36px;height:36px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center;background:${this.delRoom === r.id ? '#e07a73' : 'rgba(224,122,115,.18)'}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:18px;color:${this.delRoom === r.id ? '#fff' : '#e07a73'}"></ha-icon></div></div>${this.delRoom === r.id ? delPanel(r) : ''}`).join('');
+        const confirmText = {
+          delmap: 'Se borrará el mapa del robot con sus habitaciones, paredes y zonas. Los horarios por habitaciones dejarán de servir hasta que hagas uno nuevo. <b>No se puede deshacer.</b>',
+          remap: 'Rufus saldrá a recorrer toda la casa para hacer un mapa nuevo y, al volver a la base, ese mapa <b>sustituirá al actual</b>. Después tendrás que volver a poner nombres, paredes y zonas. Déjale las puertas abiertas.',
+        };
+        const confirmBox = this.confirm ? `<div style="display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:14px;background:rgba(224,122,115,.08);border:1px solid rgba(224,122,115,.35)"><div style="font-size:14px">${confirmText[this.confirm]}</div><div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.doMap()" style="${btnS('#e07a73')};flex:1">${this.confirm === 'delmap' ? 'Sí, borrar el mapa' : 'Sí, empezar el mapa nuevo'}</div><div onpointerup="window.__rbEd.askMap(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')}">Cancelar</div></div></div>` : '';
+        const sec = t => `<div style="font-size:16px;font-weight:700">${t}</div>`;
+        body = `<div style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;padding:0 14px 12px;overflow:auto">
             ${this.mapView()}
             <div style="display:flex;gap:6px">${tools}</div>
-            ${this.mtool ? `<div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitRooms}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="cursor:pointer;flex:1;height:48px;border-radius:12px;background:#4f8fd6;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Dividir' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="cursor:pointer;padding:0 18px;height:48px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;font-weight:700">Cancelar</div></div>` : ''}
+            ${toolPanel}
+            <div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(0,1fr) minmax(0,1.4fr)'};gap:18px;align-items:start">
+              <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+                ${sec('Paredes y zonas en el robot')}${zoneList}
+                <div style="margin-top:10px">${sec('Mapa')}</div>
+                <div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.askMap('remap')" style="${btnS(this.confirm === 'remap' ? '#4f8fd6' : 'rgba(79,143,214,.2)', this.confirm === 'remap' ? '#fff' : '#8db8e8')};flex:1"><ha-icon icon="mdi:map-search-outline" style="--mdc-icon-size:20px"></ha-icon>Mapear de nuevo</div><div onpointerup="window.__rbEd.askMap('delmap')" style="${btnS(this.confirm === 'delmap' ? '#e07a73' : 'rgba(224,122,115,.18)', this.confirm === 'delmap' ? '#fff' : '#e07a73')};flex:1"><ha-icon icon="mdi:map-remove" style="--mdc-icon-size:20px"></ha-icon>Borrar mapa</div></div>
+                ${confirmBox}
+              </div>
+              <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
+                ${sec('Habitaciones')}
+                <div style="font-size:12px;color:var(--secondary-text-color)">Cambia el nombre o el tipo de suelo y pulsa Guardar. Para unir, marca dos con <ha-icon icon="mdi:link-variant" style="--mdc-icon-size:14px"></ha-icon>. Para crear una, usa «Nueva habitación» arriba.</div>
+                ${roomList}
+                ${this.mergeSel.length ? `<div onpointerup="window.__rbEd.merge()" style="${btnS('#9b6fb5')}"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:20px"></ha-icon>Unir ${this.mergeSel.length} habitaciones</div>` : ''}
+              </div>
+            </div>
           </div>
-          <div style="display:flex;flex-direction:column;gap:8px;min-width:0;overflow:auto">
-            <div style="font-size:16px;font-weight:700">Paredes y zonas en el robot</div>${zoneList}
-            <div style="font-size:16px;font-weight:700;margin-top:8px">Habitaciones</div>
-            <div style="font-size:12px;color:var(--secondary-text-color)">Cambia el nombre o el tipo de suelo y pulsa Guardar. Para unir, marca dos con <ha-icon icon="mdi:link-variant" style="--mdc-icon-size:14px"></ha-icon>.</div>
-            ${roomList}
-            ${this.mergeSel.length ? `<div onpointerup="window.__rbEd.merge()" style="cursor:pointer;height:44px;border-radius:12px;background:#9b6fb5;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:20px"></ha-icon>Unir ${this.mergeSel.length} habitaciones</div>` : ''}
-          </div></div>
           <div style="padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);font-size:14px">${esc(this.msg) || 'Los cambios se guardan directamente en el robot.'}</div>`;
       } else {
         const o = this.opts || {};
