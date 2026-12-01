@@ -32,7 +32,7 @@ MAPPING_SAVE_WINDOW = 4 * 3600  # a new map reported this long after "map again"
 NEW_ROOM_WINDOW = 120
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
-WALL_HALF_WIDTH = 0.08  # metres each side of the line (≈16 cm strip)  # seconds to wait for the room a split creates
+WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
 
 STATUS_POLL_SECONDS = 10
 # The robot map comes mirrored compared to the house: flip it horizontally.
@@ -311,7 +311,7 @@ class CongaLocal(Conga):
             return False
         sides = [math.dist(points[i], points[(i + 1) % 4]) for i in range(4)]
         short, long_ = min(sides), max(sides)
-        return short <= 2.5 * WALL_HALF_WIDTH and long_ >= 3 * short
+        return short <= 0.2 and long_ >= 3 * short
 
     # ------------------------------------------------- zones and rooms
     def _send(self, control: dict[str, Any]) -> None:
