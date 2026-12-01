@@ -140,11 +140,10 @@ class ScheduleManager:
 
     @callback
     def _schedule_verify(self) -> None:
-        self._unsubs.append(
-            async_call_later(
-                self.hass, VERIFY_DELAY, lambda _now: self.hass.async_add_executor_job(self.client.query_orders)
-            )
-        )
+        self._unsubs.append(async_call_later(self.hass, VERIFY_DELAY, self._async_verify))
+
+    async def _async_verify(self, _now=None) -> None:
+        await self.hass.async_add_executor_job(self.client.query_orders)
 
     # -------------------------------------------------------- changes
     async def async_set_plans(self, plans: list[dict[str, Any]]) -> None:
