@@ -24,6 +24,10 @@ from .server import LocalCloudServer
 
 _LOGGER = logging.getLogger(__name__)
 
+ZONES_MIN_GAP = 5.0  # seconds between two set_virwall
+ZONES_SETTLE = 3.0  # map frames older than this after a change are ignored
+ZONES_MAX_TRIES = 3
+
 STATUS_POLL_SECONDS = 10
 # The robot map comes mirrored compared to the house: flip it horizontally.
 MAP_VIEW = {"rot": 0, "flip": 1}
@@ -50,6 +54,11 @@ class CongaLocal(Conga):
         self._zones_map_id: int | None = None
         self._zone_names: dict[str, str] = {}
         self._zones_hold_until = 0.0
+        # What we asked the robot to store, until a map frame confirms it.
+        self._zones_wanted: list[dict[str, Any]] | None = None
+        self._zones_tries = 0
+        self._zones_last_sent = 0.0
+        self._zones_lock = threading.RLock()
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -193,13 +202,7 @@ class CongaLocal(Conga):
             for z in decoded.get("stored_zones") or []
             if z.get("kind") in ("nogo", "nomop") and z.get("points_m")
         ]
-        map_id = self.map_id()
-        if time.monotonic() < self._zones_hold_until and map_id == self._zones_map_id:
-            # A frame requested before the last change can still be on its way.
-            return
-        if zones or self._zones is None or map_id != self._zones_map_id:
-            self._zones = zones
-            self._zones_map_id = map_id
+        self._zones_from_frame(zones)
         # Room names and ids come from the robot's own map in local mode.
         rooms = {
             str(room["name"]): int(room["id"])
@@ -268,46 +271,109 @@ class CongaLocal(Conga):
             raise CongaError("The robot is not connected to the local cloud")
 
     def set_zones(self, zones: list[dict[str, Any]]) -> None:
-        """Replace every virtual wall and no-go / no-mop zone (set_virwall)."""
-        items = []
-        for index, zone in enumerate(zones):
-            points = [(round(float(x), 3), round(float(y), 3)) for x, y in zone["points_m"]]
-            items.append(
-                {
-                    "PointList": [{"PointX": str(x), "PointY": str(y)} for x, y in points],
-                    "Type": 301 if zone.get("kind") == "nomop" else 200,
-                    "name": str(zone.get("name") or ""),
-                    "Count": len(points),
-                    "ID": index + 1,
-                    "area_type": 2,
-                }
-            )
-        command = {
-            "control": "set_virwall",
-            "VirwallCount": len(items),
-            "clean_plan_id": 0,
-            "virwallList": items,
-            "map_head_id": self.map_id(),
-            "area_type": 2,
-        }
-        self._send(command)
-        if not items:
-            # The 4690 answers OK to an empty list but often keeps the old
-            # walls; a second identical command does clear them.
-            time.sleep(2)
-            self._send(command)
+        """Replace every virtual wall and no-go / no-mop zone (set_virwall).
+
+        The robot answers OK to every set_virwall but drops one that comes
+        too soon after the previous, so the list is checked against the next
+        map frames and sent again when it did not stick.
+        """
+        if not self._server.robot_connected:
+            raise CongaError("The robot is not connected to the local cloud")
         # The robot does not keep the names: remember them here.
         for zone in zones:
             if zone.get("name"):
                 self._zone_names[self._zone_key(zone["points_m"])] = str(zone["name"])
-        self._zones = [self._zone_out(z) for z in zones]
-        self._zones_map_id = self.map_id()
-        self._zones_hold_until = time.monotonic() + 4
-        self._server.request_map()
-        # Ask again once the hold is over, so the list shown is the robot's own.
-        timer = threading.Timer(5, self._server.request_map)
+        wanted = [self._zone_out(z) for z in zones]
+        with self._zones_lock:
+            self._zones_wanted = wanted
+            self._zones_tries = 0
+            self._zones = [dict(z) for z in wanted]
+            self._zones_map_id = self.map_id()
+        self._push_zones()
+
+    def _push_zones(self) -> None:
+        with self._zones_lock:
+            wanted = self._zones_wanted
+            if wanted is None:
+                return
+            wait = self._zones_last_sent + ZONES_MIN_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._zones_tries += 1
+            items = [
+                {
+                    "PointList": [{"PointX": str(x), "PointY": str(y)} for x, y in zone["points_m"]],
+                    "Type": zone["type"],
+                    "name": zone["name"],
+                    "Count": len(zone["points_m"]),
+                    "ID": index + 1,
+                    "area_type": 2,
+                }
+                for index, zone in enumerate(wanted)
+            ]
+            self._send(
+                {
+                    "control": "set_virwall",
+                    "VirwallCount": len(items),
+                    "clean_plan_id": 0,
+                    "virwallList": items,
+                    "map_head_id": self.map_id(),
+                    "area_type": 2,
+                }
+            )
+            self._zones_last_sent = time.monotonic()
+            self._zones_hold_until = self._zones_last_sent + ZONES_SETTLE
+        # Read the map back once the robot has had time to store the list.
+        timer = threading.Timer(ZONES_SETTLE + 0.5, self._server.request_map)
         timer.daemon = True
         timer.start()
+
+    def _zones_from_frame(self, zones: list[dict[str, Any]]) -> None:
+        resend = False
+        with self._zones_lock:
+            map_id = self.map_id()
+            if map_id != self._zones_map_id:
+                # Another map: start from what the robot has there.
+                self._zones_wanted = None
+                self._zones = zones
+                self._zones_map_id = map_id
+                return
+            if time.monotonic() < self._zones_hold_until:
+                return  # frame asked for before the last change
+            wanted = self._zones_wanted
+            if wanted is None:
+                # Some frames come without the walls: an empty list there
+                # does not mean they were deleted.
+                if zones or self._zones is None:
+                    self._zones = zones
+                return
+            if not zones and wanted:
+                return  # frame without walls: wait for a full one
+            if self._zones_sig(zones) == self._zones_sig(wanted):
+                self._zones_wanted = None
+                self._zones = zones
+                return
+            if self._zones_tries >= ZONES_MAX_TRIES:
+                _LOGGER.warning("The robot did not keep the walls and zones after %s tries", self._zones_tries)
+                self._zones_wanted = None
+                self._zones = zones
+                return
+            _LOGGER.debug("Robot still has other walls/zones; sending them again")
+            resend = True
+        if resend:
+            timer = threading.Timer(0, self._resend_zones)
+            timer.daemon = True
+            timer.start()
+
+    def _resend_zones(self) -> None:
+        try:
+            self._push_zones()
+        except CongaError as exc:
+            _LOGGER.debug("Could not send the walls again: %s", exc)
+
+    @classmethod
+    def _zones_sig(cls, zones: list[dict[str, Any]]) -> list[str]:
+        return sorted(f"{z['type']}|{cls._zone_key(z['points_m'])}" for z in zones)
 
     def update_rooms(self, changes: dict[int, dict[str, Any]]) -> None:
         """Rename rooms or change their floor type (setPlanData6090 takes the full list)."""
