@@ -167,13 +167,16 @@ class ScheduleManager:
         options = self.options
         options.update({k: v for k, v in changes.items() if v is not None})
         self._data["options"] = options
+        # Only options the user set here are pushed to the robot; until then the
+        # robot keeps whatever it already had.
+        self._data["options_set"] = True
         await self._store.async_save(self._data)
         self._notify()
         if self.client.server.robot_connected:
             await self.hass.async_add_executor_job(self._send_options)
 
     def _send_options(self) -> None:
-        if not self.client.server.robot_connected:
+        if not self.client.server.robot_connected or not self._data.get("options_set"):
             return
         options = self.options
         self.client.set_option(3, 1 if options["twice"] else 0)
