@@ -78,7 +78,14 @@ The local protocol, the map decoder and the map renderer are based on [Clean Ass
 
 - Schedules are kept in Home Assistant (the `Schedules` sensor shows them) and copied into the robot, which runs them on its own. They keep working when Home Assistant is down. On first use, the schedules already saved in the robot (for example from the Cecotec app) are imported.
 - Services: `cecotec_conga.set_schedules` (replace all plans), `cecotec_conga.clean_rooms` (clean rooms now) and `cecotec_conga.set_cleaning_options` (clean twice, turbo on carpets, do-not-disturb hours).
-- `examples/schedules_card_template.js` is a button-card template with a schedule editor for a tablet dashboard.
+- `examples/schedules_card_template.js` is a button-card template with an editor for a tablet dashboard: schedules, clean now and options, and a map tab (pinch to zoom, drag to pan).
+
+### Map, walls, zones and rooms in local mode
+
+- Virtual walls, no-go zones and no-mop zones are stored in the robot, so it respects them when Home Assistant is down. The robot only keeps out of areas, so a wall is sent as a 10 cm no-go strip along the line.
+- The robot answers OK to every change but drops one sent a few seconds after the previous, so each list is checked against the map and sent again if needed. Home Assistant also keeps a copy and restores it when the robot reconnects without it.
+- Services: `cecotec_conga.set_zones` (replace all walls and zones), `update_room` (name, floor type), `merge_rooms`, `split_room` (optionally naming the new room), `delete_room` (its floor joins a neighbouring room; the image entity lists each room's `neighbors`), `delete_map` and `start_mapping` (the new map is saved when the robot finishes and replaces the old one).
+- The map image entity exposes `calibration_points`, `width`, `height`, `rooms` and `zones` so a dashboard can turn taps into robot coordinates.
 
 ## Robot Maintenance Tools
 
