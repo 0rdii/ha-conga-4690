@@ -74,6 +74,12 @@ Setup:
 
 The local protocol, the map decoder and the map renderer are based on [Clean Assistant](https://github.com/miguelsg29/clean-assistant) (MIT License, see `custom_components/cecotec_conga/local/LICENSE.clean-assistant`). The research in [conga-4690-homeassistant](https://github.com/jooooov/conga-4690-homeassistant) documents the same flow on a rooted 4690.
 
+### Schedules, rooms and options in local mode
+
+- Schedules are kept in Home Assistant (the `Schedules` sensor shows them) and copied into the robot, which runs them on its own. They keep working when Home Assistant is down. On first use, the schedules already saved in the robot (for example from the Cecotec app) are imported.
+- Services: `cecotec_conga.set_schedules` (replace all plans), `cecotec_conga.clean_rooms` (clean rooms now) and `cecotec_conga.set_cleaning_options` (clean twice, turbo on carpets, do-not-disturb hours).
+- `examples/schedules_card_template.js` is a button-card template with a schedule editor for a tablet dashboard.
+
 ## Robot Maintenance Tools
 
 The `tools` folder includes optional SSH utilities for the robot. They do not contain a fixed IP address; if you leave the password empty they try the known factory default passwords listed below. They are not required for the Home Assistant integration to work.
