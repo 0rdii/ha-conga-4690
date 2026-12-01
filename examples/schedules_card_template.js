@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 4) {
+if (!window.__rbEd || window.__rbEd.v !== 5) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -8,7 +8,7 @@ if (!window.__rbEd || window.__rbEd.v !== 4) {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const attrs = () => (H().states[SENS] || { attributes: {} }).attributes;
   const ed = {
-    v: 4, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 5, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -47,7 +47,7 @@ if (!window.__rbEd || window.__rbEd.v !== 4) {
     place() {
       const a = this.area();
       this.narrow = a.w < 900;
-      this.el.style.cssText = `position:fixed;box-sizing:border-box;left:${a.l}px;top:${a.t}px;width:${a.w}px;height:${a.h}px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);z-index:20;background:var(--card-background-color,#1c1c1c);border:1px solid rgba(255,255,255,.08);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.6);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif);overflow:hidden;display:flex;flex-direction:column`;
+      this.el.style.cssText = `position:fixed;box-sizing:border-box;left:${a.l}px;top:${a.t}px;width:${a.w}px;height:${a.h}px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);z-index:20;--primary-text-color:#e1e1e1;--secondary-text-color:#9e9e9e;--card-background-color:#1c1c1c;background:#1c1c1c;border:1px solid rgba(255,255,255,.08);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.6);color:#e1e1e1;font-family:Roboto,Noto,sans-serif;overflow:hidden;display:flex;flex-direction:column`;
     },
     close() { if (this.el) { this.el.remove(); this.el = null; } },
     pick(i, silent) {
