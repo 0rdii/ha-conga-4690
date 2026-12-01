@@ -120,6 +120,11 @@ class CecotecCongaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     )
             else:
                 identity, error = await self._async_validate_local(user_input)
+                known_sn = str((entry.data.get(CONF_DEVICES) or [{}])[0].get("sn") or "")
+                if not error and known_sn and identity.get("sn") and str(identity["sn"]) != known_sn:
+                    # Another robot answered at that IP: never redirect the wrong one.
+                    _LOGGER.warning("Robot at %s has serial %s, expected %s", user_input[CONF_HOST], identity["sn"], known_sn)
+                    error = "wrong_robot"
                 if error:
                     errors["base"] = error
                 else:

@@ -42,7 +42,8 @@
             "auth_error": "Unable to log in or list robots.",
             "ssh_error": "Could not connect to the robot over SSH. Check the IP and the password.",
             "no_identity": "The robot did not return its identifiers (device_config.ini).",
-            "cloud_credentials_missing": "This entry has no Cecotec account saved; add the integration again in cloud mode."
+            "cloud_credentials_missing": "This entry has no Cecotec account saved; add the integration again in cloud mode.",
+            "wrong_robot": "A different robot answered at that IP (serial number does not match this entry)."
         },
         "abort": {
             "already_configured": "This robot is already configured.",
