@@ -424,6 +424,8 @@ class LocalCloudServer:
             self._reply(
                 conn, {"code": 0, "traceId": trace, "service": "sweeper-transmit/transmit/to_bind", "result": True}
             )
+            if isinstance(data, dict) and data.get("control") not in (None, "status", "get_status"):
+                _LOGGER.debug("<- robot %s", str(data)[:600])
             if isinstance(data, dict) and ("workMode" in data or data.get("control") in ("status", "get_status")):
                 self._apply_status(data)
             if isinstance(data, dict) and data.get("control") and self.on_ack:
