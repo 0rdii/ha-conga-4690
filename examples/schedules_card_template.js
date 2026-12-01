@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 3) {
+if (!window.__rbEd || window.__rbEd.v !== 4) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -8,18 +8,22 @@ if (!window.__rbEd || window.__rbEd.v !== 3) {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const attrs = () => (H().states[SENS] || { attributes: {} }).attributes;
   const ed = {
-    v: 3, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 4, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
-      let n = this.host;
+      // Over the right column of the dashboard, but always inside the screen.
+      const W = innerWidth, Hh = innerHeight, M = 8;
+      let a = null, n = this.host;
       for (let i = 0; i < 60 && n; i++) {
         n = n.parentNode || n.host;
         if (n && n.tagName && /HUI-(GRID-)?SECTION$/.test(n.tagName)) {
           const r = n.getBoundingClientRect();
-          if (r.width > 300) return { l: r.left, t: r.top + 78, w: r.width, h: innerHeight - r.top - 78 - 24 };
+          if (r.width > 300 && r.width < W) { a = { l: r.left, t: r.top + 78 }; break; }
         }
       }
-      return { l: 20, t: 20, w: innerWidth - 40, h: innerHeight - 40 };
+      if (!a || W < 900) a = { l: M, t: M };
+      const l = Math.max(M, Math.min(a.l, W - 320)), t = Math.max(M, Math.min(a.t, Hh - 300));
+      return { l, t, w: W - l - M, h: Hh - t - M };
     },
     blank() {
       const rooms = attrs().rooms || [];
@@ -36,9 +40,14 @@ if (!window.__rbEd || window.__rbEd.v !== 3) {
         this.el.id = '__rbEditor';
         document.body.appendChild(this.el);
       }
-      const a = this.area();
-      this.el.style.cssText = `position:fixed;left:${a.l}px;top:${a.t}px;width:${a.w}px;height:${a.h}px;z-index:20;background:var(--card-background-color,#1c1c1c);border:1px solid rgba(255,255,255,.08);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.6);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif);overflow:hidden;display:flex;flex-direction:column`;
+      if (!this._onResize) { this._onResize = () => { if (this.el) this.place(); }; addEventListener('resize', this._onResize); }
+      this.place();
       this.render();
+    },
+    place() {
+      const a = this.area();
+      this.narrow = a.w < 900;
+      this.el.style.cssText = `position:fixed;box-sizing:border-box;left:${a.l}px;top:${a.t}px;width:${a.w}px;height:${a.h}px;max-width:calc(100vw - 16px);max-height:calc(100vh - 16px);z-index:20;background:var(--card-background-color,#1c1c1c);border:1px solid rgba(255,255,255,.08);border-radius:20px;box-shadow:0 10px 40px rgba(0,0,0,.6);color:var(--primary-text-color);font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif);overflow:hidden;display:flex;flex-direction:column`;
     },
     close() { if (this.el) { this.el.remove(); this.el = null; } },
     pick(i, silent) {
@@ -131,27 +140,27 @@ if (!window.__rbEd || window.__rbEd.v !== 3) {
         const roomRow = this.chip('Toda la casa', 'mdi:home', !d.rooms.length, `window.__rbEd.toggleRoom('all')`, '#5f9e63', 50) + rooms.map(r => this.chip(r.name, '', d.rooms.includes(r.id), `window.__rbEd.toggleRoom(${r.id})`, '#5f9e63', 50)).join('');
         const fanRow = FAN.map((f, i) => this.chip(f[0], f[1], d.fan === i, `window.__rbEd.set('fan',${i})`, '#4f8fd6')).join('');
         const watRow = WAT.map(w => this.chip(w[0], w[1], d.water === w[2], `window.__rbEd.set('water',${w[2]})`, '#4fb5a8')).join('');
-        body = `<div style="display:grid;grid-template-columns:300px 1fr;gap:18px;flex:1;min-height:0;padding:0 18px 14px">
-          <div style="display:flex;flex-direction:column;gap:8px;overflow:auto">${list}${newBtn}</div>
-          <div style="display:flex;flex-direction:column;gap:10px;overflow:auto;padding-right:4px">
-            <div style="display:flex;gap:18px;align-items:flex-start">
-              <div style="flex:1">${this.label('Nombre')}<input id="rbName" value="${esc(d.name)}" maxlength="30" style="width:100%;box-sizing:border-box;height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:17px;padding:0 14px" oninput="window.__rbEd.draft.name=this.value">
+        body = `<div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(200px,28%) minmax(0,1fr)'};grid-template-rows:${this.narrow ? 'auto minmax(0,1fr)' : 'minmax(0,1fr)'};gap:14px;flex:1;min-height:0;padding:0 14px 12px">
+          <div style="display:flex;flex-direction:${this.narrow ? 'row' : 'column'};gap:8px;overflow:auto;${this.narrow ? 'max-height:120px' : ''}">${list}${newBtn}</div>
+          <div style="display:flex;flex-direction:column;gap:10px;overflow:auto;min-width:0;padding-right:4px">
+            <div style="display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap">
+              <div style="flex:1;min-width:240px">${this.label('Nombre')}<input id="rbName" value="${esc(d.name)}" maxlength="30" style="width:100%;box-sizing:border-box;height:48px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:17px;padding:0 14px" oninput="window.__rbEd.draft.name=this.value">
                 ${this.label('<span style="display:block;margin-top:10px">Días</span>')}<div style="display:flex;gap:6px">${daysRow}</div></div>
               <div>${this.label('Hora')}${this.stepper(d.time, "window.__rbEd.step.bind(window.__rbEd,'h')", "window.__rbEd.step.bind(window.__rbEd,'m')")}</div>
             </div>
             ${this.label('Habitaciones')}<div style="display:flex;gap:6px;flex-wrap:wrap">${roomRow}</div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px"><div>${this.label('Potencia de aspiración')}<div style="display:flex;gap:6px">${fanRow}</div></div><div>${this.label('Fregado')}<div style="display:flex;gap:6px">${watRow}</div></div></div>
+            <div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : '1fr 1fr'};gap:14px"><div>${this.label('Potencia de aspiración')}<div style="display:flex;gap:6px">${fanRow}</div></div><div>${this.label('Fregado')}<div style="display:flex;gap:6px">${watRow}</div></div></div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">${this.toggle('Repasar dos veces', 'mdi:repeat', d.twice, "window.__rbEd.set('twice',!window.__rbEd.draft.twice)")}${this.toggle('Activo', 'mdi:calendar-check', d.enable, "window.__rbEd.set('enable',!window.__rbEd.draft.enable)")}</div>
           </div></div>
-          <div style="display:flex;align-items:center;gap:10px;padding:12px 18px;border-top:1px solid rgba(255,255,255,.08)">
-            <div style="flex:1;font-size:14px">${esc(this.msg) || sync}</div>
+          <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);flex-wrap:wrap">
+            <div style="flex:1;min-width:0;font-size:14px;overflow:hidden;text-overflow:ellipsis">${esc(this.msg) || sync}</div>
             ${this.sel >= 0 ? `<div onpointerup="window.__rbEd.remove()" style="cursor:pointer;padding:12px 18px;border-radius:12px;background:rgba(224,122,115,.18);color:#e07a73;font-weight:700;display:flex;gap:6px;align-items:center"><ha-icon icon="mdi:delete" style="--mdc-icon-size:20px"></ha-icon>Borrar</div>` : ''}
             <div onpointerup="window.__rbEd.save()" style="cursor:pointer;padding:12px 22px;border-radius:12px;background:#4f8fd6;color:#fff;font-weight:700;display:flex;gap:6px;align-items:center"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar</div>
           </div>`;
       } else {
         const o = this.opts || {};
         const roomNow = rooms.map(r => this.chip(r.name, 'mdi:floor-plan', this.roomSel.includes(r.id), `window.__rbEd.toggleRoomNow(${r.id})`, '#5f9e63', 64)).join('');
-        body = `<div style="display:grid;grid-template-columns:1fr 1fr;gap:22px;flex:1;min-height:0;padding:0 18px 14px;overflow:auto">
+        body = `<div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : '1fr 1fr'};gap:18px;flex:1;min-height:0;padding:0 14px 12px;overflow:auto">
           <div style="display:flex;flex-direction:column;gap:10px">
             <div style="font-size:17px;font-weight:700">Limpiar habitaciones ahora</div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${roomNow}</div>
@@ -171,7 +180,7 @@ if (!window.__rbEd || window.__rbEd.v !== 3) {
           </div></div>
           <div style="padding:12px 18px;border-top:1px solid rgba(255,255,255,.08);font-size:14px">${esc(this.msg) || 'Las opciones se guardan en Home Assistant y en el robot.'}</div>`;
       }
-      this.el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 14px 10px 18px"><ha-icon icon="mdi:robot-vacuum" style="--mdc-icon-size:26px;color:#4f8fd6"></ha-icon><div style="font-size:20px;font-weight:800;margin-right:10px">Rufus</div>${tabBtn('plans', 'Horarios', 'mdi:calendar-clock')}${tabBtn('rooms', 'Habitaciones y opciones', 'mdi:floor-plan')}<div style="flex:1"></div><div onpointerup="window.__rbEd.close()" style="cursor:pointer;width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center"><ha-icon icon="mdi:close" style="--mdc-icon-size:26px"></ha-icon></div></div>${body}`;
+      this.el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;flex-wrap:wrap"><ha-icon icon="mdi:robot-vacuum" style="--mdc-icon-size:26px;color:#4f8fd6"></ha-icon><div style="font-size:20px;font-weight:800;margin-right:10px">Rufus</div>${tabBtn('plans', 'Horarios', 'mdi:calendar-clock')}${tabBtn('rooms', 'Habitaciones y opciones', 'mdi:floor-plan')}<div style="flex:1"></div><div onpointerup="window.__rbEd.close()" style="cursor:pointer;width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center"><ha-icon icon="mdi:close" style="--mdc-icon-size:26px"></ha-icon></div></div>${body}`;
     },
   };
   window.__rbEd = ed;
