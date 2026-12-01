@@ -49,12 +49,14 @@ class CongaMapImage(ImageEntity):
 
     @property
     def extra_state_attributes(self):
-        return {"rooms": [room.get("name") for room in self._client.map_rooms() if room.get("named")]}
+        return dict(self._client.map_attrs)
 
     async def _async_check(self, _now=None) -> None:
         version = self._client.map_version
         if version != self._seen_version:
             self._seen_version = version
+            # Render now so the attributes (calibration, rooms, zones) follow the map.
+            await self.hass.async_add_executor_job(self._client.get_map_png)
             self._attr_image_last_updated = dt_util.utcnow()
             self.async_write_ha_state()
         now = dt_util.utcnow()

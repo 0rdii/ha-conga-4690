@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 5) {
+if (!window.__rbEd || window.__rbEd.v !== 6) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -7,8 +7,25 @@ if (!window.__rbEd || window.__rbEd.v !== 5) {
   const WAT = [['Apagado', 'mdi:water-off', 10], ['Bajo', 'mdi:water-outline', 11], ['Medio', 'mdi:water', 12], ['Alto', 'mdi:waves', 13]];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const attrs = () => (H().states[SENS] || { attributes: {} }).attributes;
+  const MAPE = 'image.salon_rufus_mapa';
+  const mapA = () => (H().states[MAPE] || { attributes: {} }).attributes;
+  const MAT = [[1, 'Suave'], [2, 'Baldosa'], [3, 'Madera'], [4, 'Alfombra']];
+  // Affine transform metres <-> image pixels from the 3 calibration points.
+  const affine = cal => {
+    if (!cal || cal.length < 3) return null;
+    const [a, b, c] = cal;
+    const x1 = a.vacuum.x, y1 = a.vacuum.y, x2 = b.vacuum.x, y2 = b.vacuum.y, x3 = c.vacuum.x, y3 = c.vacuum.y;
+    const det = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1);
+    if (!det) return null;
+    const solve = (u1, u2, u3) => { const p = ((u2 - u1) * (y3 - y1) - (u3 - u1) * (y2 - y1)) / det; const q = ((x2 - x1) * (u3 - u1) - (x3 - x1) * (u2 - u1)) / det; return [p, q, u1 - p * x1 - q * y1]; };
+    const X = solve(a.map.x, b.map.x, c.map.x), Y = solve(a.map.y, b.map.y, c.map.y);
+    const toPx = (mx, my) => [X[0] * mx + X[1] * my + X[2], Y[0] * mx + Y[1] * my + Y[2]];
+    const d2 = X[0] * Y[1] - X[1] * Y[0];
+    const toM = (px, py) => { const u = px - X[2], v = py - Y[2]; return [(Y[1] * u - X[1] * v) / d2, (-Y[0] * u + X[0] * v) / d2]; };
+    return { toPx, toM };
+  };
   const ed = {
-    v: 5, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 6, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -35,6 +52,7 @@ if (!window.__rbEd || window.__rbEd.v !== 5) {
       if (this.tab === 'plans') this.pick(idx == null ? (plans.length ? 0 : -1) : idx, true);
       this.opts = Object.assign({}, attrs().options || {});
       this.roomSel = []; this.msg = '';
+      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = [];
       if (!this.el) {
         this.el = document.createElement('div');
         this.el.id = '__rbEditor';
@@ -124,6 +142,75 @@ if (!window.__rbEd || window.__rbEd.v !== 5) {
       const col = (v, up, dn) => `<div style="display:flex;flex-direction:column;align-items:center;gap:4px">${b('up', up)}<div style="font-size:34px;font-weight:800;line-height:1">${v}</div>${b('down', dn)}</div>`;
       return `<div style="display:flex;align-items:center;gap:6px">${col(h, actH + '(1)', actH + '(-1)')}<div style="font-size:30px;font-weight:800">:</div>${col(m, actM + '(1)', actM + '(-1)')}</div>`;
     },
+    mapTool(t) { this.mtool = this.mtool === t ? null : t; this.mpts = []; this.msg = ''; this.render(); },
+    mapTap(ev) {
+      if (!this.mtool) return;
+      const svg = ev.currentTarget, r = svg.getBoundingClientRect(), A = mapA();
+      const tf = affine(A.calibration_points); if (!tf) return;
+      const px = (ev.clientX - r.left) / r.width * A.width, py = (ev.clientY - r.top) / r.height * A.height;
+      const m = tf.toM(px, py);
+      this.mpts = this.mpts.length >= 2 ? [m] : [...this.mpts, m];
+      this.render();
+    },
+    zonePoints() {
+      const [p, q] = this.mpts;
+      if (this.mtool === 'wall' || this.mtool === 'split') return [p, q];
+      return [p, [q[0], p[1]], q, [p[0], q[1]]];
+    },
+    curZones() { return (mapA().zones || []).map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m })); },
+    async saveShape() {
+      if (this.mpts.length < 2) { this.msg = '⚠️ Toca dos puntos en el mapa'; this.render(); return; }
+      if (this.mtool === 'split') {
+        if (!this.mroom) { this.msg = '⚠️ Elige la habitación a dividir'; this.render(); return; }
+        const [a, b] = this.mpts;
+        await this.callSvc('split_room', { room: this.mroom, start: a, end: b }, '✔ Enviado. El robot devolverá el mapa con la habitación dividida.');
+      } else {
+        const kind = this.mtool === 'nomop' ? 'nomop' : 'nogo';
+        const zones = this.curZones();
+        zones.push({ kind, name: this.mtool === 'wall' ? 'Pared' : (kind === 'nomop' ? 'Sin fregar' : 'Prohibida'), points_m: this.zonePoints() });
+        await this.callSvc('set_zones', { zones }, '✔ Guardado en el robot');
+      }
+      this.mtool = null; this.mpts = [];
+      [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    async delZone(i) {
+      const zones = this.curZones().filter((_, k) => k !== i);
+      await this.callSvc('set_zones', { zones }, '✔ Zona borrada del robot');
+      [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    async renameRoom(id) {
+      const inp = this.el.querySelector('#rbRoom' + id), sel = this.el.querySelector('#rbMat' + id);
+      const data = { room: id };
+      if (inp && inp.value.trim()) data.name = inp.value.trim();
+      if (sel) data.material = Number(sel.value);
+      await this.callSvc('update_room', data, '✔ Habitación actualizada en el robot');
+      [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    toggleMerge(id) { const s = new Set(this.mergeSel); s.has(id) ? s.delete(id) : s.add(id); this.mergeSel = [...s]; this.render(); },
+    async merge() {
+      if (this.mergeSel.length < 2) { this.msg = '⚠️ Elige dos habitaciones que se toquen'; this.render(); return; }
+      await this.callSvc('merge_rooms', { rooms: this.mergeSel }, '✔ Enviado. El robot devolverá el mapa con las habitaciones unidas.');
+      this.mergeSel = [];
+      [4000, 10000].forEach(t => setTimeout(() => this.render(), t));
+    },
+    mapView() {
+      const A = mapA(), st = H().states[MAPE];
+      if (!st || !A.calibration_points) return '<div style="padding:30px;color:var(--secondary-text-color)">El mapa todavía no ha llegado del robot.</div>';
+      const tf = affine(A.calibration_points), W = A.width, Hh = A.height;
+      const pts = ps => ps.map(p => tf.toPx(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join(' ');
+      let shapes = (A.zones || []).map((z, i) => {
+        const col = z.kind === 'nomop' ? '#4fb5a8' : '#e07a73';
+        return z.points_m.length === 2
+          ? `<polyline points="${pts(z.points_m)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round"/>`
+          : `<polygon points="${pts(z.points_m)}" fill="${col}" fill-opacity=".3" stroke="${col}" stroke-width="3"/>`;
+      }).join('');
+      if (this.mpts.length) {
+        const dp = this.mpts.length === 2 ? this.zonePoints() : this.mpts;
+        const shape = dp.length === 4 ? `<polygon points="${pts(dp)}" fill="#f4d35e" fill-opacity=".3" stroke="#f4d35e" stroke-width="3" stroke-dasharray="8 5"/>` : dp.length === 2 ? `<polyline points="${pts(dp)}" stroke="#f4d35e" stroke-width="5" stroke-dasharray="10 6" fill="none"/>` : '';
+        shapes += shape + this.mpts.map(p => { const [x, y] = tf.toPx(p[0], p[1]); return `<circle cx="${x}" cy="${y}" r="8" fill="#f4d35e" stroke="#000" stroke-width="2"/>`; }).join('');
+      }
+      return `<div style="position:relative;width:100%;background:#141414;border-radius:14px;overflow:hidden"><img src="${st.attributes.entity_picture}&v=${encodeURIComponent(st.state)}" style="width:100%;display:block"><svg onpointerup="window.__rbEd.mapTap(event)" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;cursor:${this.mtool ? 'crosshair' : 'default'}">${shapes}</svg></div>`;
+    },
     label(t) { return `<div style="font-size:13px;color:var(--secondary-text-color);margin:2px 0 6px">${t}</div>`; },
     render() {
       if (!this.el) return;
@@ -157,6 +244,28 @@ if (!window.__rbEd || window.__rbEd.v !== 5) {
             ${this.sel >= 0 ? `<div onpointerup="window.__rbEd.remove()" style="cursor:pointer;padding:12px 18px;border-radius:12px;background:rgba(224,122,115,.18);color:#e07a73;font-weight:700;display:flex;gap:6px;align-items:center"><ha-icon icon="mdi:delete" style="--mdc-icon-size:20px"></ha-icon>Borrar</div>` : ''}
             <div onpointerup="window.__rbEd.save()" style="cursor:pointer;padding:12px 22px;border-radius:12px;background:#4f8fd6;color:#fff;font-weight:700;display:flex;gap:6px;align-items:center"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar</div>
           </div>`;
+      } else if (this.tab === 'map') {
+        const A = mapA(); const mrooms = A.rooms || rooms; const zones = A.zones || [];
+        const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Dividir habitación', 'mdi:content-cut', '#d4a95f']];
+        const help = { wall: 'Toca el principio y el final de la pared en el mapa.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación y toca dos puntos para la línea de corte.' };
+        const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
+        const splitRooms = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>` : '';
+        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${z.points_m.length === 2 ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || (z.points_m.length === 2 ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
+        const roomList = mrooms.map(r => `<div style="display:flex;align-items:center;gap:6px"><div onpointerup="window.__rbEd.toggleMerge(${r.id})" title="Unir" style="cursor:pointer;width:30px;height:30px;border-radius:8px;flex:none;display:flex;align-items:center;justify-content:center;background:${this.mergeSel.includes(r.id) ? '#9b6fb5' : 'rgba(255,255,255,.08)'}"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:18px"></ha-icon></div><input id="rbRoom${r.id}" value="${esc(r.name)}" maxlength="20" style="flex:1;min-width:0;height:36px;border-radius:10px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:14px;padding:0 10px"><select id="rbMat${r.id}" style="height:36px;border-radius:10px;background:#2a2a2a;color:var(--primary-text-color);border:1px solid rgba(255,255,255,.15)">${MAT.map(m => `<option value="${m[0]}" ${(r.material || 1) === m[0] ? 'selected' : ''}>${m[1]}</option>`).join('')}</select><div onpointerup="window.__rbEd.renameRoom(${r.id})" style="cursor:pointer;padding:8px 10px;border-radius:10px;background:rgba(79,143,214,.25);font-size:13px;font-weight:700">Guardar</div></div>`).join('');
+        body = `<div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(0,1fr) 360px'};gap:14px;flex:1;min-height:0;padding:0 14px 12px;overflow:auto">
+          <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+            ${this.mapView()}
+            <div style="display:flex;gap:6px">${tools}</div>
+            ${this.mtool ? `<div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitRooms}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="cursor:pointer;flex:1;height:48px;border-radius:12px;background:#4f8fd6;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Dividir' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="cursor:pointer;padding:0 18px;height:48px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;font-weight:700">Cancelar</div></div>` : ''}
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;min-width:0;overflow:auto">
+            <div style="font-size:16px;font-weight:700">Paredes y zonas en el robot</div>${zoneList}
+            <div style="font-size:16px;font-weight:700;margin-top:8px">Habitaciones</div>
+            <div style="font-size:12px;color:var(--secondary-text-color)">Cambia el nombre o el tipo de suelo y pulsa Guardar. Para unir, marca dos con <ha-icon icon="mdi:link-variant" style="--mdc-icon-size:14px"></ha-icon>.</div>
+            ${roomList}
+            ${this.mergeSel.length ? `<div onpointerup="window.__rbEd.merge()" style="cursor:pointer;height:44px;border-radius:12px;background:#9b6fb5;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px"><ha-icon icon="mdi:link-variant" style="--mdc-icon-size:20px"></ha-icon>Unir ${this.mergeSel.length} habitaciones</div>` : ''}
+          </div></div>
+          <div style="padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);font-size:14px">${esc(this.msg) || 'Los cambios se guardan directamente en el robot.'}</div>`;
       } else {
         const o = this.opts || {};
         const roomNow = rooms.map(r => this.chip(r.name, 'mdi:floor-plan', this.roomSel.includes(r.id), `window.__rbEd.toggleRoomNow(${r.id})`, '#5f9e63', 64)).join('');
@@ -180,7 +289,7 @@ if (!window.__rbEd || window.__rbEd.v !== 5) {
           </div></div>
           <div style="padding:12px 18px;border-top:1px solid rgba(255,255,255,.08);font-size:14px">${esc(this.msg) || 'Las opciones se guardan en Home Assistant y en el robot.'}</div>`;
       }
-      this.el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;flex-wrap:wrap"><ha-icon icon="mdi:robot-vacuum" style="--mdc-icon-size:26px;color:#4f8fd6"></ha-icon><div style="font-size:20px;font-weight:800;margin-right:10px">Rufus</div>${tabBtn('plans', 'Horarios', 'mdi:calendar-clock')}${tabBtn('rooms', 'Habitaciones y opciones', 'mdi:floor-plan')}<div style="flex:1"></div><div onpointerup="window.__rbEd.close()" style="cursor:pointer;width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center"><ha-icon icon="mdi:close" style="--mdc-icon-size:26px"></ha-icon></div></div>${body}`;
+      this.el.innerHTML = `<div style="display:flex;align-items:center;gap:8px;padding:12px 12px 10px 16px;flex-wrap:wrap"><ha-icon icon="mdi:robot-vacuum" style="--mdc-icon-size:26px;color:#4f8fd6"></ha-icon><div style="font-size:20px;font-weight:800;margin-right:10px">Rufus</div>${tabBtn('plans', 'Horarios', 'mdi:calendar-clock')}${tabBtn('rooms', 'Limpiar y opciones', 'mdi:play-circle-outline')}${tabBtn('map', 'Mapa, zonas y habitaciones', 'mdi:map-marker-path')}<div style="flex:1"></div><div onpointerup="window.__rbEd.close()" style="cursor:pointer;width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center"><ha-icon icon="mdi:close" style="--mdc-icon-size:26px"></ha-icon></div></div>${body}`;
     },
   };
   window.__rbEd = ed;
@@ -197,4 +306,4 @@ const more = plans.length > 3 ? '<div style="font-size:12px;color:var(--secondar
 const btn = (ic, l, act, col) => '<div onpointerup="' + act + '" style="cursor:pointer;flex:1;height:46px;border-radius:12px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;gap:6px;font-weight:700;font-size:13px"><ha-icon icon="' + ic + '" style="--mdc-icon-size:20px;color:' + col + '"></ha-icon>' + l + '</div>';
 return '<div style="display:flex;flex-direction:column;gap:6px;height:100%"><div style="font-size:18px;font-weight:700;display:flex;align-items:center;gap:8px"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:22px;color:#9b6fb5"></ha-icon>Horarios<span style="margin-left:auto;font-size:12px;font-weight:600">' + sync + '</span></div>'
  + '<div style="flex:1;overflow:hidden">' + (rows || '<div style="color:var(--secondary-text-color);font-size:14px;padding:10px 0">Sin horarios</div>') + more + '</div>'
- + '<div style="display:flex;gap:8px">' + btn('mdi:pencil', 'Editar horarios', "window.__rbEd.open('plans')", '#9b6fb5') + btn('mdi:floor-plan', 'Habitaciones', "window.__rbEd.open('rooms')", '#5f9e63') + '</div></div>';
+ + '<div style="display:flex;gap:8px">' + btn('mdi:pencil', 'Editar horarios', "window.__rbEd.open('plans')", '#9b6fb5') + btn('mdi:map-marker-path', 'Mapa y zonas', "window.__rbEd.open('map')", '#e07a73') + '</div></div>';

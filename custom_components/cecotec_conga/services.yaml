@@ -129,3 +129,71 @@ set_cleaning_options:
       name: Quiet hours end
       selector:
         time:
+
+set_zones:
+  name: Set virtual walls and zones (local mode)
+  description: Replace every virtual wall (2 points) and no-go / no-mop zone (4 points) saved in the robot. Points are robot map metres.
+  fields:
+    zones:
+      name: Zones
+      description: 'List of {kind: nogo|nomop, name, points_m: [[x, y], ...]}.'
+      required: true
+      selector:
+        object:
+
+update_room:
+  name: Update room (local mode)
+  description: Rename a room or change its floor type (1 soft, 2 tiles, 3 wood, 4 carpet).
+  fields:
+    room:
+      name: Room id
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 254
+          mode: box
+    name:
+      name: Name
+      selector:
+        text:
+    material:
+      name: Floor type
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+
+merge_rooms:
+  name: Merge rooms (local mode)
+  description: Join two neighbouring rooms into one.
+  fields:
+    rooms:
+      name: Room ids
+      required: true
+      selector:
+        object:
+
+split_room:
+  name: Split room (local mode)
+  description: Split a room with a line between two points (robot map metres).
+  fields:
+    room:
+      name: Room id
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 254
+          mode: box
+    start:
+      name: Start point
+      required: true
+      selector:
+        object:
+    end:
+      name: End point
+      required: true
+      selector:
+        object:

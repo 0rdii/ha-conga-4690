@@ -42,6 +42,7 @@ class CongaLocal(Conga):
         self._map: dict[str, Any] | None = None
         self._map_version = 0
         self._png: tuple[int, bytes] | None = None
+        self.map_attrs: dict[str, Any] = {}
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -208,9 +209,96 @@ class CongaLocal(Conga):
         if self._png is not None and self._png[0] == version:
             return self._png[1]
         try:
-            png, _attrs = render_png(decoded, view=MAP_VIEW, live=True)
+            png, attrs = render_png(decoded, view=MAP_VIEW, live=True)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("Map render failed: %s", exc)
             return self._png[1] if self._png else None
         self._png = (version, png)
+        # What a dashboard needs to turn taps on the image into robot metres.
+        self.map_attrs = {
+            "calibration_points": attrs.get("calibration_points"),
+            "width": attrs.get("width"),
+            "height": attrs.get("height"),
+            "rooms": [
+                {"id": r["id"], "name": r["name"], "material": r.get("material"), "type": r.get("type")}
+                for r in decoded.get("rooms") or []
+                if r.get("named")
+            ],
+            "zones": [
+                {"kind": z.get("kind"), "type": z.get("type"), "name": z.get("name", ""), "points_m": z.get("points_m")}
+                for z in decoded.get("stored_zones") or []
+                if z.get("kind") in ("nogo", "nomop")
+            ],
+        }
         return png
+
+    # ------------------------------------------------- zones and rooms
+    def _send(self, control: dict[str, Any]) -> None:
+        if not self._server.send(control):
+            raise CongaError("The robot is not connected to the local cloud")
+
+    def set_zones(self, zones: list[dict[str, Any]]) -> None:
+        """Replace every virtual wall and no-go / no-mop zone (set_virwall)."""
+        items = []
+        for index, zone in enumerate(zones):
+            points = [(round(float(x), 3), round(float(y), 3)) for x, y in zone["points_m"]]
+            items.append(
+                {
+                    "PointList": [{"PointX": str(x), "PointY": str(y)} for x, y in points],
+                    "Type": 301 if zone.get("kind") == "nomop" else 200,
+                    "name": str(zone.get("name") or ""),
+                    "Count": len(points),
+                    "ID": index + 1,
+                    "area_type": 2,
+                }
+            )
+        self._send(
+            {
+                "control": "set_virwall",
+                "VirwallCount": len(items),
+                "clean_plan_id": 0,
+                "virwallList": items,
+                "map_head_id": self.map_id(),
+                "area_type": 2,
+            }
+        )
+        self._server.request_map()
+
+    def update_rooms(self, changes: dict[int, dict[str, Any]]) -> None:
+        """Rename rooms or change their floor type (setPlanData6090 takes the full list)."""
+        info = []
+        for room in (self._map or {}).get("rooms") or []:
+            if not room.get("named"):
+                continue
+            change = changes.get(int(room["id"]), {})
+            info.append(
+                {
+                    "roomID": int(room["id"]),
+                    "roomName": str(change.get("name") or room["name"]),
+                    "roomTypeId": int(room.get("type") or 0),
+                    "roomMaterialId": int(change.get("material") or room.get("material") or 1),
+                    "cleanStatus": 0,
+                }
+            )
+        if not info:
+            raise CongaError("The map is not loaded yet")
+        self._send({"control": "setPlanData6090", "mapid": self.map_id(), "mapName": (self._map or {}).get("name") or "Interior", "roomInfo": info})
+        self._server.request_map()
+
+    def merge_rooms(self, room_ids: list[int]) -> None:
+        self._send({"control": "mergeRoom", "mapId": self.map_id(), "roomsId": [int(r) for r in room_ids]})
+        self._server.request_map()
+
+    def split_room(self, room_id: int, start: list[float], end: list[float]) -> None:
+        self._send(
+            {
+                "control": "splitRoom",
+                "mapId": self.map_id(),
+                "roomId": int(room_id),
+                "startX": float(start[0]),
+                "startY": float(start[1]),
+                "endX": float(end[0]),
+                "endY": float(end[1]),
+            }
+        )
+        self._server.request_map()

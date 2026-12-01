@@ -212,7 +212,43 @@ def _parse_day_time(value):
 SERVICE_SET_SCHEDULES = "set_schedules"
 SERVICE_CLEAN_ROOMS = "clean_rooms"
 SERVICE_SET_CLEANING_OPTIONS = "set_cleaning_options"
-LOCAL_SERVICES = (SERVICE_SET_SCHEDULES, SERVICE_CLEAN_ROOMS, SERVICE_SET_CLEANING_OPTIONS)
+SERVICE_SET_ZONES = "set_zones"
+SERVICE_UPDATE_ROOM = "update_room"
+SERVICE_MERGE_ROOMS = "merge_rooms"
+SERVICE_SPLIT_ROOM = "split_room"
+LOCAL_SERVICES = (
+    SERVICE_SET_SCHEDULES,
+    SERVICE_CLEAN_ROOMS,
+    SERVICE_SET_CLEANING_OPTIONS,
+    SERVICE_SET_ZONES,
+    SERVICE_UPDATE_ROOM,
+    SERVICE_MERGE_ROOMS,
+    SERVICE_SPLIT_ROOM,
+)
+_POINT = vol.All(vol.ExactSequence([vol.Coerce(float), vol.Coerce(float)]))
+SET_ZONES_SCHEMA = vol.Schema(
+    {
+        vol.Required("zones"): [
+            vol.Schema(
+                {
+                    vol.Required("kind"): vol.In(["nogo", "nomop"]),
+                    vol.Optional("name", default=""): cv.string,
+                    vol.Required("points_m"): vol.All([_POINT], vol.Length(min=2, max=4)),
+                },
+                extra=vol.REMOVE_EXTRA,
+            )
+        ]
+    }
+)
+UPDATE_ROOM_SCHEMA = vol.Schema(
+    {
+        vol.Required("room"): vol.Coerce(int),
+        vol.Optional("name"): vol.All(cv.string, vol.Length(min=1, max=20)),
+        vol.Optional("material"): vol.All(vol.Coerce(int), vol.Range(min=1, max=4)),
+    }
+)
+MERGE_ROOMS_SCHEMA = vol.Schema({vol.Required("rooms"): vol.All([vol.Coerce(int)], vol.Length(min=2))})
+SPLIT_ROOM_SCHEMA = vol.Schema({vol.Required("room"): vol.Coerce(int), vol.Required("start"): _POINT, vol.Required("end"): _POINT})
 
 _TIME = vol.Match(r"^\d{1,2}:\d{2}(:\d{2})?$")
 SET_SCHEDULES_SCHEMA = vol.Schema(
@@ -285,3 +321,27 @@ def _async_register_local_services(hass):
     hass.services.async_register(
         DOMAIN, SERVICE_SET_CLEANING_OPTIONS, async_set_cleaning_options, schema=SET_CLEANING_OPTIONS_SCHEMA
     )
+
+    async def async_set_zones(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.set_zones, call.data["zones"])
+
+    async def async_update_room(call):
+        change = {k: call.data[k] for k in ("name", "material") if k in call.data}
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.update_rooms, {call.data["room"]: change})
+
+    async def async_merge_rooms(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.merge_rooms, call.data["rooms"])
+
+    async def async_split_room(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(
+                manager.client.split_room, call.data["room"], call.data["start"], call.data["end"]
+            )
+
+    hass.services.async_register(DOMAIN, SERVICE_SET_ZONES, async_set_zones, schema=SET_ZONES_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_UPDATE_ROOM, async_update_room, schema=UPDATE_ROOM_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_MERGE_ROOMS, async_merge_rooms, schema=MERGE_ROOMS_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_SPLIT_ROOM, async_split_room, schema=SPLIT_ROOM_SCHEMA)
