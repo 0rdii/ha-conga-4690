@@ -25,7 +25,7 @@ from .server import LocalCloudServer
 _LOGGER = logging.getLogger(__name__)
 
 ZONES_MIN_GAP = 5.0  # seconds between two set_virwall
-ZONES_SETTLE = 3.0  # map frames older than this after a change are ignored
+ZONES_SETTLE = 8.0  # map frames older than this after a change are ignored (they lag)
 ZONES_MAX_TRIES = 3
 
 STATUS_POLL_SECONDS = 10
@@ -358,7 +358,7 @@ class CongaLocal(Conga):
                 self._zones_wanted = None
                 self._zones = zones
                 return
-            _LOGGER.debug("Robot still has other walls/zones; sending them again")
+            _LOGGER.debug("Robot has %s walls/zones, %s wanted; sending them again", len(zones), len(wanted))
             resend = True
         if resend:
             timer = threading.Timer(0, self._resend_zones)
