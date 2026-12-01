@@ -29,7 +29,10 @@ ZONES_MIN_GAP = 5.0  # seconds between two set_virwall
 ZONES_SETTLE = 8.0  # map frames older than this after a change are ignored (they lag)
 ZONES_MAX_TRIES = 3
 MAPPING_SAVE_WINDOW = 4 * 3600  # a new map reported this long after "map again" is kept
-NEW_ROOM_WINDOW = 120  # seconds to wait for the room a split creates
+NEW_ROOM_WINDOW = 120
+# The robot only keeps out of areas: a two-point "wall" is stored but has no
+# area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
+WALL_HALF_WIDTH = 0.08  # metres each side of the line (≈16 cm strip)  # seconds to wait for the room a split creates
 
 STATUS_POLL_SECONDS = 10
 # The robot map comes mirrored compared to the house: flip it horizontally.
@@ -280,8 +283,35 @@ class CongaLocal(Conga):
     def _zone_out(self, zone: dict[str, Any]) -> dict[str, Any]:
         points = [[round(float(x), 3), round(float(y), 3)] for x, y in zone["points_m"]]
         kind = "nomop" if zone.get("kind") == "nomop" else "nogo"
+        if len(points) == 2:
+            points = self._wall_strip(points[0], points[1])
         name = zone.get("name") or self._zone_names.get(self._zone_key(points), "")
-        return {"kind": kind, "type": 301 if kind == "nomop" else 200, "name": name, "points_m": points}
+        wall = kind == "nogo" and (str(name).lower().startswith("pared") or self._is_strip(points))
+        return {"kind": kind, "type": 301 if kind == "nomop" else 200, "name": name, "points_m": points, "wall": wall}
+
+    @staticmethod
+    def _wall_strip(p: list[float], q: list[float]) -> list[list[float]]:
+        """Thin rectangle around the segment p-q (also a little past its ends)."""
+        import math
+
+        dx, dy = q[0] - p[0], q[1] - p[1]
+        length = math.hypot(dx, dy) or 1e-6
+        ux, uy = dx / length, dy / length
+        nx, ny = -uy * WALL_HALF_WIDTH, ux * WALL_HALF_WIDTH
+        a = (p[0] - ux * WALL_HALF_WIDTH, p[1] - uy * WALL_HALF_WIDTH)
+        b = (q[0] + ux * WALL_HALF_WIDTH, q[1] + uy * WALL_HALF_WIDTH)
+        corners = [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)]
+        return [[round(x, 3), round(y, 3)] for x, y in corners]
+
+    @staticmethod
+    def _is_strip(points: list[list[float]]) -> bool:
+        import math
+
+        if len(points) != 4:
+            return False
+        sides = [math.dist(points[i], points[(i + 1) % 4]) for i in range(4)]
+        short, long_ = min(sides), max(sides)
+        return short <= 2.5 * WALL_HALF_WIDTH and long_ >= 3 * short
 
     # ------------------------------------------------- zones and rooms
     def _send(self, control: dict[str, Any]) -> None:
@@ -298,10 +328,10 @@ class CongaLocal(Conga):
         if not self._server.robot_connected:
             raise CongaError("The robot is not connected to the local cloud")
         # The robot does not keep the names: remember them here.
-        for zone in zones:
-            if zone.get("name"):
-                self._zone_names[self._zone_key(zone["points_m"])] = str(zone["name"])
         wanted = [self._zone_out(z) for z in zones]
+        for zone, out in zip(zones, wanted):
+            if zone.get("name"):
+                self._zone_names[self._zone_key(out["points_m"])] = str(zone["name"])
         with self._zones_lock:
             self._zones_wanted = wanted
             self._zones_tries = 0

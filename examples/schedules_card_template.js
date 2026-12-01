@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 9) {
+if (!window.__rbEd || window.__rbEd.v !== 10) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 9) {
     return { toPx, toM };
   };
   const ed = {
-    v: 9, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 10, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -242,12 +242,19 @@ if (!window.__rbEd || window.__rbEd.v !== 9) {
     },
     zonePoints() {
       const [p, q] = this.mpts;
-      if (this.mtool === 'wall' || this.mtool === 'split') return [p, q];
+      if (this.mtool === 'split') return [p, q];
+      if (this.mtool === 'wall') {
+        // straighten nearly horizontal / vertical walls (within 8°)
+        const ang = Math.abs(Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI) % 180;
+        if (ang < 8 || ang > 172) return [p, [q[0], p[1]]];
+        if (Math.abs(ang - 90) < 8) return [p, [p[0], q[1]]];
+        return [p, q];
+      }
       return [p, [q[0], p[1]], q, [p[0], q[1]]];
     },
     zsig(zs) { return (zs || []).map(z => z.kind + ':' + z.points_m.map(p => p.map(v => Number(v).toFixed(2)).join(',')).join(';')).join('|'); },
     curZones() {
-      const fromMap = (mapA().zones || []).map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m }));
+      const fromMap = (mapA().zones || []).map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m, wall: !!z.wall }));
       // Right after a save the map may still show the old list: use what was sent.
       const loc = this.zLocal;
       if (loc && Date.now() - loc.t < 120000 && this.zsig(loc.zones) !== this.zsig(fromMap)) return loc.zones.map(z => Object.assign({}, z));
@@ -316,8 +323,10 @@ if (!window.__rbEd || window.__rbEd.v !== 9) {
       const pts = ps => ps.map(p => tf.toPx(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join(' ');
       let shapes = this.curZones().map((z, i) => {
         const col = z.kind === 'nomop' ? '#4fb5a8' : '#e07a73';
-        return z.points_m.length === 2
-          ? `<polyline points="${pts(z.points_m)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
+        const P = z.points_m;
+        const line = P.length === 2 ? P : (z.wall && P.length === 4) ? [[(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2]] : null;
+        return line
+          ? `<polyline points="${pts(line)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
           : `<polygon points="${pts(z.points_m)}" fill="${col}" fill-opacity=".3" stroke="${col}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
       }).join('');
       if (this.mpts.length) {
@@ -376,7 +385,7 @@ if (!window.__rbEd || window.__rbEd.v !== 9) {
         const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>
             <input id="rbNewRoom" placeholder="Nombre de la habitación nueva" maxlength="20" value="${esc(this.newRoomName || '')}" oninput="window.__rbEd.newRoomName=this.value" style="height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:15px;padding:0 12px">` : '';
         const toolPanel = this.mtool ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitBox}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Crear habitación' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : '';
-        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${z.points_m.length === 2 ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || (z.points_m.length === 2 ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
+        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
         const delPanel = r => {
           const nb = (r.neighbors && r.neighbors.length ? r.neighbors : mrooms.filter(x => x.id !== r.id).map(x => x.id)).filter(id => id !== r.id);
           return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px;margin:2px 0 6px 36px;border-radius:12px;background:rgba(224,122,115,.08);border:1px solid rgba(224,122,115,.3)">
