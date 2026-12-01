@@ -282,16 +282,20 @@ class CongaLocal(Conga):
                     "area_type": 2,
                 }
             )
-        self._send(
-            {
-                "control": "set_virwall",
-                "VirwallCount": len(items),
-                "clean_plan_id": 0,
-                "virwallList": items,
-                "map_head_id": self.map_id(),
-                "area_type": 2,
-            }
-        )
+        command = {
+            "control": "set_virwall",
+            "VirwallCount": len(items),
+            "clean_plan_id": 0,
+            "virwallList": items,
+            "map_head_id": self.map_id(),
+            "area_type": 2,
+        }
+        self._send(command)
+        if not items:
+            # The 4690 answers OK to an empty list but often keeps the old
+            # walls; a second identical command does clear them.
+            time.sleep(2)
+            self._send(command)
         # The robot does not keep the names: remember them here.
         for zone in zones:
             if zone.get("name"):
