@@ -25,6 +25,8 @@ from .server import LocalCloudServer
 _LOGGER = logging.getLogger(__name__)
 
 STATUS_POLL_SECONDS = 10
+# The robot map comes mirrored compared to the house: flip it horizontally.
+MAP_VIEW = {"rot": 0, "flip": 1}
 
 
 class CongaLocal(Conga):
@@ -135,7 +137,7 @@ class CongaLocal(Conga):
         if self._png is not None and self._png[0] == version:
             return self._png[1]
         try:
-            png, _attrs = render_png(decoded, live=True)
+            png, _attrs = render_png(decoded, view=MAP_VIEW, live=True)
         except Exception as exc:  # noqa: BLE001
             _LOGGER.debug("Map render failed: %s", exc)
             return self._png[1] if self._png else None
