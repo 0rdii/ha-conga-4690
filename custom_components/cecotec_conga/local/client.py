@@ -42,7 +42,13 @@ class CongaLocal(Conga):
         self._map: dict[str, Any] | None = None
         self._map_version = 0
         self._png: tuple[int, bytes] | None = None
-        self.map_attrs: dict[str, Any] = {}
+        self._map_attrs: dict[str, Any] = {}
+        # Walls and zones as last confirmed by the robot (or just sent to it).
+        # Some map frames come without them, so an empty list in one frame
+        # does not mean they were deleted.
+        self._zones: list[dict[str, Any]] | None = None
+        self._zones_map_id: int | None = None
+        self._zone_names: dict[str, str] = {}
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -181,6 +187,15 @@ class CongaLocal(Conga):
     def _on_map(self, decoded: dict[str, Any]) -> None:
         self._map = decoded
         self._map_version += 1
+        zones = [
+            self._zone_out(z)
+            for z in decoded.get("stored_zones") or []
+            if z.get("kind") in ("nogo", "nomop") and z.get("points_m")
+        ]
+        map_id = self.map_id()
+        if zones or self._zones is None or map_id != self._zones_map_id:
+            self._zones = zones
+            self._zones_map_id = map_id
         # Room names and ids come from the robot's own map in local mode.
         rooms = {
             str(room["name"]): int(room["id"])
@@ -215,7 +230,7 @@ class CongaLocal(Conga):
             return self._png[1] if self._png else None
         self._png = (version, png)
         # What a dashboard needs to turn taps on the image into robot metres.
-        self.map_attrs = {
+        self._map_attrs = {
             "calibration_points": attrs.get("calibration_points"),
             "width": attrs.get("width"),
             "height": attrs.get("height"),
@@ -224,13 +239,24 @@ class CongaLocal(Conga):
                 for r in decoded.get("rooms") or []
                 if r.get("named")
             ],
-            "zones": [
-                {"kind": z.get("kind"), "type": z.get("type"), "name": z.get("name", ""), "points_m": z.get("points_m")}
-                for z in decoded.get("stored_zones") or []
-                if z.get("kind") in ("nogo", "nomop")
-            ],
         }
         return png
+
+    @property
+    def map_attrs(self) -> dict[str, Any]:
+        if not self._map_attrs:
+            return {}
+        return {**self._map_attrs, "zones": list(self._zones or [])}
+
+    @staticmethod
+    def _zone_key(points: list) -> str:
+        return ";".join(f"{float(x):.2f},{float(y):.2f}" for x, y in points)
+
+    def _zone_out(self, zone: dict[str, Any]) -> dict[str, Any]:
+        points = [[round(float(x), 3), round(float(y), 3)] for x, y in zone["points_m"]]
+        kind = "nomop" if zone.get("kind") == "nomop" else "nogo"
+        name = zone.get("name") or self._zone_names.get(self._zone_key(points), "")
+        return {"kind": kind, "type": 301 if kind == "nomop" else 200, "name": name, "points_m": points}
 
     # ------------------------------------------------- zones and rooms
     def _send(self, control: dict[str, Any]) -> None:
@@ -262,6 +288,12 @@ class CongaLocal(Conga):
                 "area_type": 2,
             }
         )
+        # The robot does not keep the names: remember them here.
+        for zone in zones:
+            if zone.get("name"):
+                self._zone_names[self._zone_key(zone["points_m"])] = str(zone["name"])
+        self._zones = [self._zone_out(z) for z in zones]
+        self._zones_map_id = self.map_id()
         self._server.request_map()
 
     def update_rooms(self, changes: dict[int, dict[str, Any]]) -> None:
