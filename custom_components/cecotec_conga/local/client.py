@@ -49,6 +49,7 @@ class CongaLocal(Conga):
         self._zones: list[dict[str, Any]] | None = None
         self._zones_map_id: int | None = None
         self._zone_names: dict[str, str] = {}
+        self._zones_hold_until = 0.0
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -193,6 +194,9 @@ class CongaLocal(Conga):
             if z.get("kind") in ("nogo", "nomop") and z.get("points_m")
         ]
         map_id = self.map_id()
+        if time.monotonic() < self._zones_hold_until and map_id == self._zones_map_id:
+            # A frame requested before the last change can still be on its way.
+            return
         if zones or self._zones is None or map_id != self._zones_map_id:
             self._zones = zones
             self._zones_map_id = map_id
@@ -294,7 +298,12 @@ class CongaLocal(Conga):
                 self._zone_names[self._zone_key(zone["points_m"])] = str(zone["name"])
         self._zones = [self._zone_out(z) for z in zones]
         self._zones_map_id = self.map_id()
+        self._zones_hold_until = time.monotonic() + 4
         self._server.request_map()
+        # Ask again once the hold is over, so the list shown is the robot's own.
+        timer = threading.Timer(5, self._server.request_map)
+        timer.daemon = True
+        timer.start()
 
     def update_rooms(self, changes: dict[int, dict[str, Any]]) -> None:
         """Rename rooms or change their floor type (setPlanData6090 takes the full list)."""
