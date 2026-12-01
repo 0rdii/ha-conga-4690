@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 10) {
+if (!window.__rbEd || window.__rbEd.v !== 11) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
     return { toPx, toM };
   };
   const ed = {
-    v: 10, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 11, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -52,7 +52,7 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       if (this.tab === 'plans') this.pick(idx == null ? (plans.length ? 0 : -1) : idx, true);
       this.opts = Object.assign({}, attrs().options || {});
       this.roomSel = []; this.msg = '';
-      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null; this.mz = { s: 1, x: 0, y: 0 };
+      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null; this.mz = { s: 1, x: 0, y: 0 }; this.edit = null;
       if (!this.el) {
         this.el = document.createElement('div');
         this.el.id = '__rbEditor';
@@ -156,7 +156,7 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       const col = (v, up, dn) => `<div style="display:flex;flex-direction:column;align-items:center;gap:4px">${b('up', up)}<div style="font-size:34px;font-weight:800;line-height:1">${v}</div>${b('down', dn)}</div>`;
       return `<div style="display:flex;align-items:center;gap:6px">${col(h, actH + '(1)', actH + '(-1)')}<div style="font-size:30px;font-weight:800">:</div>${col(m, actM + '(1)', actM + '(-1)')}</div>`;
     },
-    mapTool(t) { this.mtool = this.mtool === t ? null : t; this.mpts = []; this.msg = ''; this.render(); },
+    mapTool(t) { this.mtool = this.mtool === t ? null : t; this.mpts = []; this.edit = null; this.msg = ''; this.render(); },
     // ---- zoom and pan of the map: pinch, two-finger drag, wheel, buttons
     zclamp(z, vp) {
       const w = vp.clientWidth, h = vp.clientHeight;
@@ -188,10 +188,14 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       if (ev.type === 'pointerdown') {
         try { vp.setPointerCapture(ev.pointerId); } catch (e) { }
         P.set(ev.pointerId, pt);
-        if (P.size === 1) this._g = { multi: false, moved: false, start: pt, base: Object.assign({}, this.mz) };
+        if (P.size === 1) {
+          this._g = { multi: false, moved: false, start: pt, base: Object.assign({}, this.mz) };
+          const h = this.edit && this.editHit(ev.clientX, ev.clientY);
+          if (h) { this._g.handle = h; this._g.m0 = this.toMetres(ev.clientX, ev.clientY); this._g.eb = { a: this.edit.a.slice(), b: this.edit.b.slice() }; }
+        }
         else if (P.size === 2 && this._g) {
           const [a, b] = [...P.values()];
-          this._g.multi = true;
+          this._g.multi = true; this._g.handle = null;
           this._g.d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1;
           this._g.m0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
           this._g.base = Object.assign({}, this.mz);
@@ -213,7 +217,8 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
         } else if (P.size === 1 && !g.multi) {
           const dx = pt.x - g.start.x, dy = pt.y - g.start.y;
           if (Math.hypot(dx, dy) > 10) g.moved = true;
-          if (g.moved && z.s > 1.01) { z.x = g.base.x + dx; z.y = g.base.y + dy; this.zapply(); }
+          if (g.handle) { const m = this.toMetres(ev.clientX, ev.clientY); if (m) this.editDrag(g.handle, m, g.m0, g.eb); g.moved = true; }
+          else if (g.moved && z.s > 1.01) { z.x = g.base.x + dx; z.y = g.base.y + dy; this.zapply(); }
         }
         return;
       }
@@ -222,6 +227,7 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       const g = this._g;
       if (P.size === 0) {
         this._g = null;
+        if (g && g.multi) this.redrawShapes();
         if (ev.type === 'pointerup' && g && !g.multi && !g.moved) this.mapTap(ev);
       } else if (g && g.multi) {
         // one finger left after a pinch: keep it from becoming a tap
@@ -230,16 +236,114 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       }
     },
     pzWheel(ev) { ev.preventDefault(); this.zoomBy(Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY); },
-    mapTap(ev) {
-      if (!this.mtool) return;
-      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return;
+    toMetres(cx, cy) {
+      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
       const r = svg.getBoundingClientRect(), A = mapA();
-      const tf = affine(A.calibration_points); if (!tf) return;
-      const px = (ev.clientX - r.left) / r.width * A.width, py = (ev.clientY - r.top) / r.height * A.height;
-      const m = tf.toM(px, py);
+      const tf = affine(A.calibration_points); if (!tf) return null;
+      return tf.toM((cx - r.left) / r.width * A.width, (cy - r.top) / r.height * A.height);
+    },
+    toScreen(m) {
+      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
+      const r = svg.getBoundingClientRect(), A = mapA();
+      const tf = affine(A.calibration_points); if (!tf) return null;
+      const [px, py] = tf.toPx(m[0], m[1]);
+      return [r.left + px / A.width * r.width, r.top + py / A.height * r.height];
+    },
+    mapTap(ev) {
+      const m = this.toMetres(ev.clientX, ev.clientY); if (!m) return;
+      if (!this.mtool) {
+        if (this.edit) return;
+        // tapping a wall or zone opens it for editing
+        const zs = this.curZones();
+        for (let i = zs.length - 1; i >= 0; i--) {
+          const e = this.zoneGeom(zs[i]);
+          const hit = e.wall ? this.segDist(m, e.a, e.b) < 0.25
+            : m[0] >= Math.min(e.a[0], e.b[0]) - 0.1 && m[0] <= Math.max(e.a[0], e.b[0]) + 0.1 && m[1] >= Math.min(e.a[1], e.b[1]) - 0.1 && m[1] <= Math.max(e.a[1], e.b[1]) + 0.1;
+          if (hit) { this.startEdit(i); return; }
+        }
+        return;
+      }
       this.mpts = this.mpts.length >= 2 ? [m] : [...this.mpts, m];
       this.render();
     },
+    segDist(m, a, b) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1e-9;
+      const t = Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / L));
+      return Math.hypot(m[0] - a[0] - t * dx, m[1] - a[1] - t * dy);
+    },
+    // ---- editing an existing wall or zone
+    zoneGeom(z) {
+      const P = z.points_m;
+      const wall = z.kind !== 'nomop' && (z.wall || P.length === 2);
+      if (wall) {
+        if (P.length === 2) return { wall: true, a: P[0].slice(), b: P[1].slice() };
+        // stored as a thin strip: its centre line, without the bit added past each end
+        let a = [(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], b = [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2];
+        const half = Math.hypot(P[0][0] - P[3][0], P[0][1] - P[3][1]) / 2, L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L > 2 * half + 0.02) { const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; a = [a[0] + ux * half, a[1] + uy * half]; b = [b[0] - ux * half, b[1] - uy * half]; }
+        return { wall: true, a, b };
+      }
+      const xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+      return { wall: false, a: [Math.min(...xs), Math.min(...ys)], b: [Math.max(...xs), Math.max(...ys)] };
+    },
+    startEdit(i) {
+      const z = this.curZones()[i]; if (!z) return;
+      this.mtool = null; this.mpts = [];
+      this.edit = Object.assign({ i, kind: z.kind, name: z.name || '' }, this.zoneGeom(z));
+      this.msg = ''; this.render();
+    },
+    editHandles() {
+      const e = this.edit; if (!e) return [];
+      const c = [(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2];
+      if (e.wall) return [['a', e.a], ['b', e.b], ['move', c]];
+      return [['a', e.a], ['b', e.b], ['ab', [e.a[0], e.b[1]]], ['ba', [e.b[0], e.a[1]]], ['move', c]];
+    },
+    editHit(cx, cy) {
+      let best = null, bd = 34;
+      for (const [id, m] of this.editHandles()) {
+        const s = this.toScreen(m); if (!s) continue;
+        const d = Math.hypot(s[0] - cx, s[1] - cy);
+        if (d < bd) { bd = d; best = id; }
+      }
+      return best;
+    },
+    editDrag(h, m, start, base) {
+      const e = this.edit;
+      if (h === 'a') e.a = m;
+      else if (h === 'b') e.b = m;
+      else if (h === 'ab') { e.a = [m[0], e.a[1]]; e.b = [e.b[0], m[1]]; }
+      else if (h === 'ba') { e.b = [m[0], e.b[1]]; e.a = [e.a[0], m[1]]; }
+      else if (h === 'move') {
+        const dx = m[0] - start[0], dy = m[1] - start[1];
+        e.a = [base.a[0] + dx, base.a[1] + dy]; e.b = [base.b[0] + dx, base.b[1] + dy];
+      }
+      this.redrawShapes();
+    },
+    editPoints() {
+      const e = this.edit;
+      if (e.wall) {
+        const [p, q] = [e.a, e.b];
+        const ang = Math.abs(Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI) % 180;
+        if (ang < 8 || ang > 172) return [p, [q[0], p[1]]];
+        if (Math.abs(ang - 90) < 8) return [p, [p[0], q[1]]];
+        return [p, q];
+      }
+      const x0 = Math.min(e.a[0], e.b[0]), x1 = Math.max(e.a[0], e.b[0]), y0 = Math.min(e.a[1], e.b[1]), y1 = Math.max(e.a[1], e.b[1]);
+      return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    },
+    async saveEdit() {
+      const e = this.edit; if (!e) return;
+      const pts = this.editPoints();
+      const len = e.wall ? Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) : Math.min(pts[2][0] - pts[0][0], pts[2][1] - pts[0][1]);
+      if (len < 0.1) { this.msg = '⚠️ Es demasiado pequeña'; this.render(); return; }
+      const zones = this.curZones().map(z => ({ kind: z.kind, name: z.name || '', points_m: z.points_m }));
+      zones[e.i] = { kind: e.kind, name: e.name || (e.wall ? 'Pared' : e.kind === 'nomop' ? 'Sin fregar' : 'Prohibida'), points_m: pts.map(p => p.map(v => Math.round(v * 1000) / 1000)) };
+      this.edit = null;
+      await this.putZones(zones, '✔ Cambios guardados en el robot');
+    },
+    cancelEdit() { this.edit = null; this.msg = ''; this.render(); },
+    async deleteEdit() { const i = this.edit && this.edit.i; this.edit = null; if (i != null) await this.delZone(i); },
+    redrawShapes() { const svg = this.el && this.el.querySelector('#rbMapIn svg'); if (svg) svg.innerHTML = this.shapes(); },
     zonePoints() {
       const [p, q] = this.mpts;
       if (this.mtool === 'split') return [p, q];
@@ -316,12 +420,13 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
       else if (kind === 'remap') await this.callSvc('start_mapping', {}, '✔ Rufus ha salido a hacer el mapa nuevo. Cuando vuelva a la base se guardará solo.');
       [4000, 10000].forEach(t => setTimeout(() => this.render(), t));
     },
-    mapView() {
-      const A = mapA(), st = H().states[MAPE];
-      if (!st || !A.calibration_points) return '<div style="padding:30px;color:var(--secondary-text-color)">El mapa todavía no ha llegado del robot.</div>';
-      const tf = affine(A.calibration_points), W = A.width, Hh = A.height;
+    shapes() {
+      const A = mapA(); if (!A.calibration_points) return '';
+      const tf = affine(A.calibration_points);
       const pts = ps => ps.map(p => tf.toPx(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join(' ');
+      const sc = (this.mz && this.mz.s) || 1;
       let shapes = this.curZones().map((z, i) => {
+        if (this.edit && this.edit.i === i) return '';
         const col = z.kind === 'nomop' ? '#4fb5a8' : '#e07a73';
         const P = z.points_m;
         const line = P.length === 2 ? P : (z.wall && P.length === 4) ? [[(P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2], [(P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2]] : null;
@@ -335,6 +440,20 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
         const sc = (this.mz && this.mz.s) || 1, rr = (7 / sc).toFixed(2);
         shapes += shape + this.mpts.map(p => { const [x, y] = tf.toPx(p[0], p[1]); return `<circle cx="${x}" cy="${y}" r="${rr}" fill="#f4d35e" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }).join('');
       }
+      if (this.edit) {
+        const e = this.edit, P = this.editPoints(), col = '#f4d35e';
+        shapes += e.wall ? `<polyline points="${pts(P)}" stroke="${col}" stroke-width="6" fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
+          : `<polygon points="${pts(P)}" fill="${col}" fill-opacity=".25" stroke="${col}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
+        shapes += this.editHandles().map(([id, m]) => { const [x, y] = tf.toPx(m[0], m[1]); const r = ((id === 'move' ? 9 : 11) / sc).toFixed(2); return `<circle cx="${x}" cy="${y}" r="${r}" fill="${id === 'move' ? '#4f8fd6' : '#f4d35e'}" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }).join('');
+      }
+      return shapes;
+    },
+    mapView() {
+      const A = mapA(), st = H().states[MAPE];
+      if (!st || !A.calibration_points) return '<div style="padding:30px;color:var(--secondary-text-color)">El mapa todavía no ha llegado del robot.</div>';
+      const tf = affine(A.calibration_points), W = A.width, Hh = A.height;
+      const pts = ps => ps.map(p => tf.toPx(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join(' ');
+      const shapes = this.shapes();
       const z = this.mz || { s: 1, x: 0, y: 0 };
       const zb = (icon, act) => `<div onpointerdown="event.stopPropagation()" onpointerup="event.stopPropagation();${act}" style="cursor:pointer;width:44px;height:44px;border-radius:12px;background:rgba(20,20,20,.85);border:1px solid rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center"><ha-icon icon="${icon}" style="--mdc-icon-size:24px"></ha-icon></div>`;
       return `<div id="rbMapVp" onpointerdown="window.__rbEd.pz(event)" onpointermove="window.__rbEd.pz(event)" onpointerup="window.__rbEd.pz(event)" onpointercancel="window.__rbEd.pz(event)" onwheel="window.__rbEd.pzWheel(event)" style="position:relative;width:100%;background:#141414;border-radius:14px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:${this.mtool ? 'crosshair' : 'grab'}">
@@ -385,7 +504,9 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
         const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>
             <input id="rbNewRoom" placeholder="Nombre de la habitación nueva" maxlength="20" value="${esc(this.newRoomName || '')}" oninput="window.__rbEd.newRoomName=this.value" style="height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:15px;padding:0 12px">` : '';
         const toolPanel = this.mtool ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitBox}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Crear habitación' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : '';
-        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
+        const ed = this.edit;
+        const editPanel = ed ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">Editando ${ed.wall ? 'la pared' : 'la zona'} ${ed.i + 1}. Arrastra los puntos amarillos para ${ed.wall ? 'cambiar sus extremos' : 'cambiar su tamaño'} y el azul para moverla. Puedes ampliar el mapa con dos dedos.</div><div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveEdit()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar cambios</div><div onpointerup="window.__rbEd.deleteEdit()" style="${btnS('rgba(224,122,115,.18)', '#e07a73')};height:48px">Borrar</div><div onpointerup="window.__rbEd.cancelEdit()" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : (!this.mtool && zones.length ? '<div style="font-size:13px;color:var(--secondary-text-color)">Toca una pared o zona en el mapa (o «Editar» en la lista) para cambiarla de sitio o de tamaño.</div>' : '');
+        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.startEdit(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:${this.edit && this.edit.i === i ? '#f4d35e' : 'rgba(244,211,94,.15)'};color:${this.edit && this.edit.i === i ? '#000' : '#f4d35e'};font-size:13px;font-weight:700">Editar</div><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
         const delPanel = r => {
           const nb = (r.neighbors && r.neighbors.length ? r.neighbors : mrooms.filter(x => x.id !== r.id).map(x => x.id)).filter(id => id !== r.id);
           return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px;margin:2px 0 6px 36px;border-radius:12px;background:rgba(224,122,115,.08);border:1px solid rgba(224,122,115,.3)">
@@ -402,7 +523,7 @@ if (!window.__rbEd || window.__rbEd.v !== 10) {
         body = `<div style="display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;padding:0 14px 12px;overflow:auto">
             ${this.mapView()}
             <div style="display:flex;gap:6px">${tools}</div>
-            ${toolPanel}
+            ${toolPanel}${editPanel}
             <div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(0,1fr) minmax(0,1.4fr)'};gap:18px;align-items:start">
               <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
                 ${sec('Paredes y zonas en el robot')}${zoneList}
