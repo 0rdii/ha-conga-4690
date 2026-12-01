@@ -2,6 +2,14 @@
     "config": {
         "flow_title": "Conga 4690 Login",
         "step": {
+            "user": {
+                "title": "Cecotec Conga 4690",
+                "description": "How should Home Assistant talk to the robot?",
+                "menu_options": {
+                    "login": "Cecotec cloud (account of the official app)",
+                    "local": "Local, without the Cecotec cloud (robot with SSH)"
+                }
+            },
             "login": {
                 "title": "Conga 4690 Login",
                 "description": "Use the same credentials you use with the Conga 4690 mobile app.",
@@ -9,10 +17,43 @@
                     "username": "Username",
                     "password": "Password"
                 }
+            },
+            "local": {
+                "title": "Local mode",
+                "description": "Home Assistant replaces the Cecotec cloud. The robot needs SSH enabled (the same access the cloud watchdog uses). Its /etc/hosts is changed so it connects to this Home Assistant; the official app stops working while local mode is on. Deleting the integration restores the cloud.",
+                "data": {
+                    "host": "Robot IP address",
+                    "ssh_password": "Robot SSH password (empty = factory default)",
+                    "server_ip": "IP address of this Home Assistant"
+                }
+            },
+            "reconfigure": {
+                "title": "Connection mode",
+                "description": "Switch between the Cecotec cloud and local mode. Entities and their history are kept.",
+                "data": {
+                    "mode": "Mode",
+                    "host": "Robot IP address",
+                    "ssh_password": "Robot SSH password (empty = factory default)",
+                    "server_ip": "IP address of this Home Assistant"
+                }
             }
         },
         "error": {
-            "auth_error": "Unable to log in or list robots."
+            "auth_error": "Unable to log in or list robots.",
+            "ssh_error": "Could not connect to the robot over SSH. Check the IP and the password.",
+            "no_identity": "The robot did not return its identifiers (device_config.ini).",
+            "cloud_credentials_missing": "This entry has no Cecotec account saved; add the integration again in cloud mode."
+        },
+        "abort": {
+            "already_configured": "This robot is already configured.",
+            "reconfigure_successful": "Mode changed."
+        }
+    },
+    "entity": {
+        "image": {
+            "map": {
+                "name": "Map"
+            }
         }
     }
 }

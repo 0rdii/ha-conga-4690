@@ -49,6 +49,31 @@ The integration asks for the same account credentials used by the Cecotec mobile
 
 The cloud service may allow only one active session at a time. If the mobile app is opened, Home Assistant can be logged out temporarily; the integration retries login automatically when needed.
 
+## Local Mode (No Cecotec Cloud)
+
+In local mode Home Assistant replaces the Cecotec cloud. The robot connects to Home Assistant instead of the Cecotec servers, so it keeps working when the cloud loses the robot or its maps, and the map is shown in Home Assistant as an image entity.
+
+Requirements:
+
+- SSH enabled on the robot (the same access the cloud watchdog uses).
+- Ports 8001, 8002, 8006 and 9090 free on the Home Assistant host.
+
+How it works:
+
+1. During setup the integration logs in to the robot over SSH and reads its identifiers from `/mnt/UDISK/config/device_config.ini`.
+2. It adds a marked block to the robot's `/etc/hosts` that points the Cecotec/3irobotix host names to Home Assistant (the original file is kept in `/mnt/UDISK/conga_hosts.original`) and restarts `RobotApp`.
+3. Home Assistant answers the robot's OTA request with "no update" and a directory that points to itself, accepts its TLS WebSocket on port 9090, logs it in, receives its status and map, and sends commands the same way the cloud forwards them from the app.
+
+While local mode is on, the official Cecotec app cannot reach the robot.
+
+Setup:
+
+- New robot: **Settings > Devices & services > Add integration > Cecotec Conga 4690 > Local**.
+- Existing cloud entry: open the integration, choose **Reconfigure**, select **Local** and enter the robot IP. Entities and their history are kept. The same screen switches back to the cloud.
+- Deleting a local entry removes the `/etc/hosts` block, so the robot goes back to the Cecotec cloud.
+
+The local protocol, the map decoder and the map renderer are based on [Clean Assistant](https://github.com/miguelsg29/clean-assistant) (MIT License, see `custom_components/cecotec_conga/local/LICENSE.clean-assistant`). The research in [conga-4690-homeassistant](https://github.com/jooooov/conga-4690-homeassistant) documents the same flow on a rooted 4690.
+
 ## Robot Maintenance Tools
 
 The `tools` folder includes optional SSH utilities for the robot. They do not contain a fixed IP address; if you leave the password empty they try the known factory default passwords listed below. They are not required for the Home Assistant integration to work.
@@ -107,7 +132,7 @@ If neither password works, the robot may have a custom password, SSH may not be 
 
 - The cloud only reports the current cleaning session. "Total cleaned area" and "Total clean time" are accumulated and stored by Home Assistant, starting from the moment you install v1.0.4.
 - Room cleaning buttons are intentionally not exposed in this release because the cloud API behavior is not reliable enough yet.
-- Map rendering is not included in this release.
+- Map rendering is only available in local mode.
 - This integration has been tested with a Cecotec Conga 4690.
 
 ## Support

@@ -4,9 +4,12 @@ import voluptuous as vol
 
 from .conga import Conga, CongaError
 from .const import (
+    CONF_DEVICES,
+    CONF_MODE,
     CONF_USERNAME,
     CONF_PASSWORD,
     DOMAIN,
+    MODE_LOCAL,
 )
 from .dustbin import DustBinMeter
 
@@ -56,19 +59,31 @@ async def async_setup_entry(hass, entry):
     _LOGGER.info("Setting up Cecotec Conga integration")
     hass.data.setdefault(DOMAIN, {})
 
-    conga_client = Conga(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
-    devices = entry.data["devices"]
-    try:
-        if not devices:
-            devices = await hass.async_add_executor_job(conga_client.list_vacuums)
-        if devices:
-            await hass.async_add_executor_job(conga_client.update_shadows, devices[0]["sn"])
-        plans = await hass.async_add_executor_job(conga_client.list_plans)
-    except CongaError as exc:
-        # The cloud is down or slow: let Home Assistant retry the setup later
-        # instead of leaving the integration failed until a manual reload.
-        await hass.async_add_executor_job(conga_client.close)
-        raise ConfigEntryNotReady(f"Cecotec cloud not reachable: {exc}") from exc
+    is_local = entry.data.get(CONF_MODE) == MODE_LOCAL
+    platforms = PLATFORMS + (["image"] if is_local else [])
+
+    if is_local:
+        # Local mode: Home Assistant replaces the Cecotec cloud; the robot
+        # connects here by itself, so setup never waits for it.
+        from .local import async_create_local_client
+
+        conga_client = await async_create_local_client(hass, entry)
+        devices = entry.data.get(CONF_DEVICES) or conga_client.list_vacuums()
+        plans = conga_client.list_plans()
+    else:
+        conga_client = Conga(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
+        devices = entry.data["devices"]
+        try:
+            if not devices:
+                devices = await hass.async_add_executor_job(conga_client.list_vacuums)
+            if devices:
+                await hass.async_add_executor_job(conga_client.update_shadows, devices[0]["sn"])
+            plans = await hass.async_add_executor_job(conga_client.list_plans)
+        except CongaError as exc:
+            # The cloud is down or slow: let Home Assistant retry the setup later
+            # instead of leaving the integration failed until a manual reload.
+            await hass.async_add_executor_job(conga_client.close)
+            raise ConfigEntryNotReady(f"Cecotec cloud not reachable: {exc}") from exc
 
     await _async_migrate_unique_ids(hass, entry, devices)
     dustbin_meter = await DustBinMeter.async_create(hass, entry.entry_id)
@@ -114,13 +129,15 @@ async def async_setup_entry(hass, entry):
             schema=CREATE_ROOM_PLAN_SCHEMA,
         )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    hass.data[DOMAIN][entry.entry_id]["platforms"] = platforms
+    await hass.config_entries.async_forward_entry_setups(entry, platforms)
     return True
 
 
 async def async_unload_entry(hass, entry):
     """Unload a Cecotec Conga config entry."""
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    platforms = hass.data[DOMAIN].get(entry.entry_id, {}).get("platforms", PLATFORMS)
+    unload_ok = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unload_ok:
         conga_data = hass.data[DOMAIN].pop(entry.entry_id, {})
         controller = conga_data.get("controller")
@@ -129,6 +146,14 @@ async def async_unload_entry(hass, entry):
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_CREATE_ROOM_PLAN)
     return unload_ok
+
+
+async def async_remove_entry(hass, entry):
+    """Give the robot back to the Cecotec cloud when a local entry is deleted."""
+    if entry.data.get(CONF_MODE) == MODE_LOCAL:
+        from .local import async_restore_cloud
+
+        await async_restore_cloud(hass, entry)
 
 
 async def _async_migrate_unique_ids(hass, entry, devices):

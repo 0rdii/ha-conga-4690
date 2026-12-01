@@ -1,18 +1,59 @@
 {
     "config": {
-        "flow_title": "Inici de sessió",
+        "flow_title": "Inici de sessió Conga 4690",
         "step": {
+            "user": {
+                "title": "Cecotec Conga 4690",
+                "description": "Com ha de parlar Home Assistant amb el robot?",
+                "menu_options": {
+                    "login": "Núvol de Cecotec (compte de l'app oficial)",
+                    "local": "Local, sense el núvol de Cecotec (robot amb SSH)"
+                }
+            },
             "login": {
-                "title": "Inici de sessió",
-                "description": "Si us plau, introdueix les teves credenciales de Cecotec.",
+                "title": "Inici de sessió Conga 4690",
+                "description": "Introdueix les credencials de l'app Conga 4690.",
                 "data": {
                     "username": "Usuari",
                     "password": "Contrasenya"
                 }
+            },
+            "local": {
+                "title": "Mode local",
+                "description": "Home Assistant substitueix el núvol de Cecotec. El robot necessita SSH actiu (el mateix accés que fa servir el watchdog). Es canvia el seu /etc/hosts perquè es connecti a aquest Home Assistant; mentre estigui en mode local l'app oficial deixa de funcionar. En esborrar la integració es torna al núvol.",
+                "data": {
+                    "host": "IP del robot",
+                    "ssh_password": "Contrasenya SSH del robot (buit = la de fàbrica)",
+                    "server_ip": "IP d'aquest Home Assistant"
+                }
+            },
+            "reconfigure": {
+                "title": "Mode de connexió",
+                "description": "Canvia entre el núvol de Cecotec i el mode local. Es conserven les entitats i el seu historial.",
+                "data": {
+                    "mode": "Mode",
+                    "host": "IP del robot",
+                    "ssh_password": "Contrasenya SSH del robot (buit = la de fàbrica)",
+                    "server_ip": "IP d'aquest Home Assistant"
+                }
             }
         },
         "error": {
-            "auth_error": "Credencials incorrectes. Torna a provar."
+            "auth_error": "No s'ha pogut iniciar sessió o llistar robots.",
+            "ssh_error": "No s'ha pogut connectar al robot per SSH. Revisa la IP i la contrasenya.",
+            "no_identity": "El robot no ha retornat els seus identificadors (device_config.ini).",
+            "cloud_credentials_missing": "Aquesta entrada no té desat el compte de Cecotec; afegeix la integració de nou en mode núvol."
+        },
+        "abort": {
+            "already_configured": "Aquest robot ja està configurat.",
+            "reconfigure_successful": "Mode canviat."
+        }
+    },
+    "entity": {
+        "image": {
+            "map": {
+                "name": "Mapa"
+            }
         }
     }
 }
