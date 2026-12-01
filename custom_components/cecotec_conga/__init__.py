@@ -339,7 +339,7 @@ def _async_register_local_services(hass):
 
     async def async_set_zones(call):
         for manager in _local_managers(hass):
-            await hass.async_add_executor_job(manager.client.set_zones, call.data["zones"])
+            await manager.async_set_zones(call.data["zones"])
 
     async def async_update_room(call):
         change = {k: call.data[k] for k in ("name", "material") if k in call.data}

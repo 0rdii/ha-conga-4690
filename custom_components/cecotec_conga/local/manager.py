@@ -22,6 +22,7 @@ SIGNAL_SCHEDULES = "cecotec_conga_schedules_{}"
 VERIFY_DELAY = 8
 # Wait after a connection: the robot answers getOrder6090 once it is idle.
 CONNECT_DELAY = 20
+ZONES_RESTORE_DELAY = 30
 MAX_PUSH_ATTEMPTS = 3
 
 DEFAULT_OPTIONS = {
@@ -74,6 +75,7 @@ class ScheduleManager:
         self._unsubs.append(async_track_time_interval(self.hass, self._async_recheck, timedelta(minutes=30)))
 
     async def _async_recheck(self, _now=None) -> None:
+        await self._async_restore_zones()
         if self.client.server.robot_connected and self.synced is not True:
             self._push_attempts = 0
             await self.hass.async_add_executor_job(self.client.query_orders)
@@ -93,8 +95,47 @@ class ScheduleManager:
         self._unsubs.append(async_call_later(self.hass, CONNECT_DELAY, self._async_after_connect))
 
     async def _async_after_connect(self, _now=None) -> None:
+        # Give the map a moment to arrive, then put back the walls and zones.
+        self._unsubs.append(async_call_later(self.hass, ZONES_RESTORE_DELAY, self._async_restore_zones))
         await self.hass.async_add_executor_job(self._send_options)
         await self.hass.async_add_executor_job(self.client.query_orders)
+
+    # ------------------------------------------------ walls and zones
+    async def async_set_zones(self, zones: list[dict[str, Any]]) -> None:
+        """Send walls and zones to the robot and keep a copy to restore them."""
+        await self.hass.async_add_executor_job(self.client.set_zones, zones)
+        self._data["zones"] = {
+            "map_id": self.client.map_id(),
+            "list": [
+                {"kind": z["kind"], "name": z.get("name", ""), "points_m": [list(p) for p in z["points_m"]]}
+                for z in zones
+            ],
+        }
+        await self._store.async_save(self._data)
+
+    async def _async_restore_zones(self, _now=None) -> None:
+        """The robot sometimes loses its walls and zones (after reconnecting):
+        send the saved copy again. Sending the same list is harmless."""
+        if not self.client.server.robot_connected:
+            return
+        saved = self._data.get("zones")
+        map_id = self.client.map_id()
+        if not saved:
+            # First run: adopt what the robot has, if it shows any.
+            current = self.client.map_attrs.get("zones") or []
+            if current and map_id:
+                self._data["zones"] = {
+                    "map_id": map_id,
+                    "list": [{"kind": z["kind"], "name": z.get("name", ""), "points_m": z["points_m"]} for z in current],
+                }
+                await self._store.async_save(self._data)
+            return
+        if not saved.get("list") or saved.get("map_id") != map_id:
+            return  # nothing to restore, or another map now
+        try:
+            await self.hass.async_add_executor_job(self.client.set_zones, saved["list"])
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Could not restore the walls and zones: %s", exc)
 
     # ----------------------------------------------------- robot copy
     async def _async_on_orders(self, orders: list[dict[str, Any]]) -> None:
