@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 8) {
+if (!window.__rbEd || window.__rbEd.v !== 9) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
     return { toPx, toM };
   };
   const ed = {
-    v: 8, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 9, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -52,7 +52,7 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
       if (this.tab === 'plans') this.pick(idx == null ? (plans.length ? 0 : -1) : idx, true);
       this.opts = Object.assign({}, attrs().options || {});
       this.roomSel = []; this.msg = '';
-      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null;
+      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null; this.mz = { s: 1, x: 0, y: 0 };
       if (!this.el) {
         this.el = document.createElement('div');
         this.el.id = '__rbEditor';
@@ -70,7 +70,7 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
       this._seen = key;
       // Don't redraw under the user's finger or while typing.
       const typing = this.el.contains(document.activeElement) && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
-      if (this.busy || typing || (this.mtool && this.mpts.length)) return;
+      if (this.busy || typing || this._g || (this.mtool && this.mpts.length)) return;
       this.render();
     },
     place() {
@@ -157,9 +157,83 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
       return `<div style="display:flex;align-items:center;gap:6px">${col(h, actH + '(1)', actH + '(-1)')}<div style="font-size:30px;font-weight:800">:</div>${col(m, actM + '(1)', actM + '(-1)')}</div>`;
     },
     mapTool(t) { this.mtool = this.mtool === t ? null : t; this.mpts = []; this.msg = ''; this.render(); },
+    // ---- zoom and pan of the map: pinch, two-finger drag, wheel, buttons
+    zclamp(z, vp) {
+      const w = vp.clientWidth, h = vp.clientHeight;
+      z.s = Math.min(8, Math.max(1, z.s));
+      z.x = Math.min(0, Math.max(w - w * z.s, z.x));
+      z.y = Math.min(0, Math.max(h - h * z.s, z.y));
+      return z;
+    },
+    zapply() {
+      const vp = this.el && this.el.querySelector('#rbMapVp'), inner = vp && vp.querySelector('#rbMapIn');
+      if (!inner) return;
+      const z = this.zclamp(this.mz, vp);
+      inner.style.transform = `translate(${z.x}px,${z.y}px) scale(${z.s})`;
+      const lab = vp.querySelector('#rbZoomLbl'); if (lab) lab.textContent = z.s > 1.01 ? z.s.toFixed(1) + '×' : '';
+    },
+    zoomBy(f, cx, cy) {
+      const vp = this.el.querySelector('#rbMapVp'); if (!vp) return;
+      const z = this.mz, r = vp.getBoundingClientRect();
+      const px = cx == null ? r.width / 2 : cx - r.left, py = cy == null ? r.height / 2 : cy - r.top;
+      const ns = Math.min(8, Math.max(1, z.s * f));
+      z.x = px - (px - z.x) * ns / z.s; z.y = py - (py - z.y) * ns / z.s; z.s = ns;
+      this.zapply();
+    },
+    zreset() { this.mz = { s: 1, x: 0, y: 0 }; this.zapply(); },
+    pz(ev) {
+      const vp = ev.currentTarget, r = vp.getBoundingClientRect();
+      const P = this._ptr || (this._ptr = new Map());
+      const pt = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+      if (ev.type === 'pointerdown') {
+        try { vp.setPointerCapture(ev.pointerId); } catch (e) { }
+        P.set(ev.pointerId, pt);
+        if (P.size === 1) this._g = { multi: false, moved: false, start: pt, base: Object.assign({}, this.mz) };
+        else if (P.size === 2 && this._g) {
+          const [a, b] = [...P.values()];
+          this._g.multi = true;
+          this._g.d0 = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+          this._g.m0 = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          this._g.base = Object.assign({}, this.mz);
+        }
+        return;
+      }
+      if (!P.has(ev.pointerId) || !this._g) return;
+      if (ev.type === 'pointermove') {
+        P.set(ev.pointerId, pt);
+        const g = this._g, z = this.mz;
+        if (P.size >= 2 && g.multi) {
+          const [a, b] = [...P.values()];
+          const d = Math.hypot(a.x - b.x, a.y - b.y) || 1, m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+          const ns = Math.min(8, Math.max(1, g.base.s * d / g.d0));
+          // the map point that was under the fingers stays under them
+          const cx = (g.m0.x - g.base.x) / g.base.s, cy = (g.m0.y - g.base.y) / g.base.s;
+          z.s = ns; z.x = m.x - cx * ns; z.y = m.y - cy * ns;
+          this.zapply();
+        } else if (P.size === 1 && !g.multi) {
+          const dx = pt.x - g.start.x, dy = pt.y - g.start.y;
+          if (Math.hypot(dx, dy) > 10) g.moved = true;
+          if (g.moved && z.s > 1.01) { z.x = g.base.x + dx; z.y = g.base.y + dy; this.zapply(); }
+        }
+        return;
+      }
+      // pointerup / pointercancel
+      P.delete(ev.pointerId);
+      const g = this._g;
+      if (P.size === 0) {
+        this._g = null;
+        if (ev.type === 'pointerup' && g && !g.multi && !g.moved) this.mapTap(ev);
+      } else if (g && g.multi) {
+        // one finger left after a pinch: keep it from becoming a tap
+        const [rest] = [...P.values()];
+        g.multi = true; g.start = rest; g.base = Object.assign({}, this.mz);
+      }
+    },
+    pzWheel(ev) { ev.preventDefault(); this.zoomBy(Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY); },
     mapTap(ev) {
       if (!this.mtool) return;
-      const svg = ev.currentTarget, r = svg.getBoundingClientRect(), A = mapA();
+      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return;
+      const r = svg.getBoundingClientRect(), A = mapA();
       const tf = affine(A.calibration_points); if (!tf) return;
       const px = (ev.clientX - r.left) / r.width * A.width, py = (ev.clientY - r.top) / r.height * A.height;
       const m = tf.toM(px, py);
@@ -243,15 +317,21 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
       let shapes = this.curZones().map((z, i) => {
         const col = z.kind === 'nomop' ? '#4fb5a8' : '#e07a73';
         return z.points_m.length === 2
-          ? `<polyline points="${pts(z.points_m)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round"/>`
-          : `<polygon points="${pts(z.points_m)}" fill="${col}" fill-opacity=".3" stroke="${col}" stroke-width="3"/>`;
+          ? `<polyline points="${pts(z.points_m)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
+          : `<polygon points="${pts(z.points_m)}" fill="${col}" fill-opacity=".3" stroke="${col}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
       }).join('');
       if (this.mpts.length) {
         const dp = this.mpts.length === 2 ? this.zonePoints() : this.mpts;
-        const shape = dp.length === 4 ? `<polygon points="${pts(dp)}" fill="#f4d35e" fill-opacity=".3" stroke="#f4d35e" stroke-width="3" stroke-dasharray="8 5"/>` : dp.length === 2 ? `<polyline points="${pts(dp)}" stroke="#f4d35e" stroke-width="5" stroke-dasharray="10 6" fill="none"/>` : '';
-        shapes += shape + this.mpts.map(p => { const [x, y] = tf.toPx(p[0], p[1]); return `<circle cx="${x}" cy="${y}" r="8" fill="#f4d35e" stroke="#000" stroke-width="2"/>`; }).join('');
+        const shape = dp.length === 4 ? `<polygon points="${pts(dp)}" fill="#f4d35e" fill-opacity=".3" stroke="#f4d35e" stroke-width="3" stroke-dasharray="8 5" vector-effect="non-scaling-stroke"/>` : dp.length === 2 ? `<polyline points="${pts(dp)}" stroke="#f4d35e" stroke-width="5" stroke-dasharray="10 6" fill="none" vector-effect="non-scaling-stroke"/>` : '';
+        const sc = (this.mz && this.mz.s) || 1, rr = (7 / sc).toFixed(2);
+        shapes += shape + this.mpts.map(p => { const [x, y] = tf.toPx(p[0], p[1]); return `<circle cx="${x}" cy="${y}" r="${rr}" fill="#f4d35e" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/>`; }).join('');
       }
-      return `<div style="position:relative;width:100%;background:#141414;border-radius:14px;overflow:hidden"><img src="${st.attributes.entity_picture}&v=${encodeURIComponent(st.state)}" style="width:100%;display:block"><svg onpointerup="window.__rbEd.mapTap(event)" viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;cursor:${this.mtool ? 'crosshair' : 'default'}">${shapes}</svg></div>`;
+      const z = this.mz || { s: 1, x: 0, y: 0 };
+      const zb = (icon, act) => `<div onpointerdown="event.stopPropagation()" onpointerup="event.stopPropagation();${act}" style="cursor:pointer;width:44px;height:44px;border-radius:12px;background:rgba(20,20,20,.85);border:1px solid rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center"><ha-icon icon="${icon}" style="--mdc-icon-size:24px"></ha-icon></div>`;
+      return `<div id="rbMapVp" onpointerdown="window.__rbEd.pz(event)" onpointermove="window.__rbEd.pz(event)" onpointerup="window.__rbEd.pz(event)" onpointercancel="window.__rbEd.pz(event)" onwheel="window.__rbEd.pzWheel(event)" style="position:relative;width:100%;background:#141414;border-radius:14px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;cursor:${this.mtool ? 'crosshair' : 'grab'}">
+        <div id="rbMapIn" style="position:relative;transform-origin:0 0;transform:translate(${z.x}px,${z.y}px) scale(${z.s});will-change:transform"><img draggable="false" src="${st.attributes.entity_picture}&v=${encodeURIComponent(st.state)}" style="width:100%;display:block;pointer-events:none"><svg viewBox="0 0 ${W} ${Hh}" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none">${shapes}</svg></div>
+        <div style="position:absolute;top:8px;right:8px;display:flex;gap:6px;align-items:center"><span id="rbZoomLbl" style="font-size:13px;font-weight:700;color:#f4d35e;text-shadow:0 1px 3px #000">${z.s > 1.01 ? z.s.toFixed(1) + '×' : ''}</span>${zb('mdi:plus', 'window.__rbEd.zoomBy(1.5)')}${zb('mdi:minus', 'window.__rbEd.zoomBy(1/1.5)')}${zb('mdi:fit-to-screen-outline', 'window.__rbEd.zreset()')}</div>
+      </div>`;
     },
     label(t) { return `<div style="font-size:13px;color:var(--secondary-text-color);margin:2px 0 6px">${t}</div>`; },
     render() {
@@ -290,7 +370,7 @@ if (!window.__rbEd || window.__rbEd.v !== 8) {
         const A = mapA(); const mrooms = A.rooms || rooms; const zones = this.curZones();
         const rname = id => (mrooms.find(r => r.id === id) || {}).name || ('Habitación ' + id);
         const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Nueva habitación', 'mdi:vector-square-plus', '#d4a95f']];
-        const help = { wall: 'Toca el principio y el final de la pared en el mapa.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
+        const help = { wall: 'Toca el principio y el final de la pared en el mapa. Pellizca para ampliar y arrastra con dos dedos para moverte.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
         const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
         const btnS = (bg, col) => `cursor:pointer;height:44px;padding:0 16px;border-radius:12px;background:${bg};color:${col || '#fff'};font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px`;
         const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>
