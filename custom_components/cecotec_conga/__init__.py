@@ -380,6 +380,7 @@ def _async_register_local_services(hass):
     probes = {
         "exe": "ls -l /proc/$(pidof RobotApp)/exe; ls -la /usr/bin | grep -i robot; which strings grep",
         "nav": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{3,}' $p | grep -n -i -E 'navigation|navi|PointX|pointx|target|goto|go_to|guide|dest' | head -150",
+        "lit": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p > /tmp/rs.txt; for n in $(grep -n -x -E 'set_navigation|set_mult_navigation|set_mode|set_virwall' /tmp/rs.txt | cut -d: -f1); do echo \"== $n\"; sed -n \"$((n-25)),$((n+25))p\" /tmp/rs.txt | grep -v '^_Z'; done; echo KEYS; grep -n -x -E 'x|y|phi|X|Y|posX|PosX|pointX|PointX|map_head_id|mapHeadId|ctrl_value|ctrlValue|ctrltype|angle|target|targetX|navigation_type|navType|clean_type' /tmp/rs.txt | head -60; rm -f /tmp/rs.txt",
         "ctx": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{2,}' $p > /tmp/rs.txt; n=$(grep -n -m1 'set_navigation' /tmp/rs.txt | cut -d: -f1); sed -n \"$((n-60)),$((n+60))p\" /tmp/rs.txt; rm -f /tmp/rs.txt",
     }
 
