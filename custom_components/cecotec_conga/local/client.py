@@ -38,7 +38,10 @@ UNDOCK_DELAY = 8
 WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
 WAIT_MIN_BATTERY = 20
 NAV_WORK_MODE = 7
-SPOT_HALF_SIDE = 0.75  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
+SPOT_HALF_SIDE = 0.75
+# Measured on a 4690: with the target 0.75 m off in y it ended 0.65 m past the
+# point, so the end corner is almost level with the square's centre in y.
+SPOT_DY = 0.10  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
@@ -85,6 +88,7 @@ class CongaLocal(Conga):
         self.trip_allowed: Callable[[], bool] = lambda: True
         self._parked_since = 0.0
         self.spot_half = SPOT_HALF_SIDE
+        self.spot_dy = SPOT_DY
         self._park: dict[str, Any] | None = None
         self.parked = False
         self._last_fault = 0
@@ -625,7 +629,7 @@ class CongaLocal(Conga):
         half = self.spot_half
         self._park = {
             "x": float(x) - half,
-            "y": float(y) + half,
+            "y": float(y) + self.spot_dy,
             "direct": half <= 0,
             "point": [float(x), float(y)],
             "until": time.monotonic() + PARK_WINDOW,

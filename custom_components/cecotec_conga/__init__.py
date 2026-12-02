@@ -96,6 +96,7 @@ async def async_setup_entry(hass, entry):
         conga_client.empty_point = schedules.empty_point
         conga_client.trip_allowed = schedules.trip_allowed
         conga_client.spot_half = schedules.spot_half
+        conga_client.spot_dy = schedules.spot_dy
 
     hass.data[DOMAIN][entry.entry_id] = {
         "controller": conga_client,
@@ -390,9 +391,11 @@ def _async_register_local_services(hass):
     async def async_set_empty_point(call):
         for manager in _local_managers(hass):
             point = [call.data["x"], call.data["y"]] if "x" in call.data else None
-            if point is None and ("only_when" in call.data or "square_half" in call.data):
+            if point is None and any(k in call.data for k in ("only_when", "square_half", "offset_y")):
                 point = manager.empty_point  # only changing the settings
-            await manager.async_set_empty_point(point, call.data.get("only_when"), call.data.get("square_half"))
+            await manager.async_set_empty_point(
+                point, call.data.get("only_when"), call.data.get("square_half"), call.data.get("offset_y")
+            )
 
     async def async_go_to_empty_point(call):
         for manager in _local_managers(hass):
@@ -408,6 +411,7 @@ def _async_register_local_services(hass):
                 vol.Inclusive("y", "xy"): vol.Coerce(float),
                 vol.Optional("only_when"): cv.entity_ids,
                 vol.Optional("square_half"): vol.All(vol.Coerce(float), vol.Range(min=0, max=2)),
+                vol.Optional("offset_y"): vol.All(vol.Coerce(float), vol.Range(min=-2, max=2)),
             }
         ),
     )
