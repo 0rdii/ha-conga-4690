@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 11) {
+if (!window.__rbEd || window.__rbEd.v !== 12) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
     return { toPx, toM };
   };
   const ed = {
-    v: 11, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 12, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -263,9 +263,11 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
         }
         return;
       }
-      this.mpts = this.mpts.length >= 2 ? [m] : [...this.mpts, m];
+      this.mpts = this.mtool === 'empty' ? [m] : this.mpts.length >= 2 ? [m] : [...this.mpts, m];
       this.render();
     },
+    async goEmpty() { await this.callSvc('go_to_empty_point', {}, '✔ Rufus va al punto de vaciado. Cuando lo vacíes, pulsa «Ya lo he vaciado».'); },
+    async clearEmpty() { await this.callSvc('set_empty_point', {}, '✔ Punto de vaciado quitado'); },
     segDist(m, a, b) {
       const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1e-9;
       const t = Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / L));
@@ -371,6 +373,12 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
       this.render();
     },
     async saveShape() {
+      if (this.mtool === 'empty') {
+        if (!this.mpts.length) { this.msg = '⚠️ Toca en el mapa dónde quieres que te espere'; this.render(); return; }
+        const [x, y] = this.mpts[this.mpts.length - 1];
+        await this.callSvc('set_empty_point', { x: Math.round(x * 1000) / 1000, y: Math.round(y * 1000) / 1000 }, '✔ Punto de vaciado guardado');
+        this.mtool = null; this.mpts = []; this.render(); return;
+      }
       if (this.mpts.length < 2) { this.msg = '⚠️ Toca dos puntos en el mapa'; this.render(); return; }
       if (this.mtool === 'split') {
         if (!this.mroom) { this.msg = '⚠️ Elige la habitación a dividir'; this.render(); return; }
@@ -434,7 +442,12 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
           ? `<polyline points="${pts(line)}" stroke="${col}" stroke-width="5" fill="none" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`
           : `<polygon points="${pts(z.points_m)}" fill="${col}" fill-opacity=".3" stroke="${col}" stroke-width="3" vector-effect="non-scaling-stroke"/>`;
       }).join('');
-      if (this.mpts.length) {
+      const ep = this.mtool === 'empty' && this.mpts.length ? this.mpts[this.mpts.length - 1] : attrs().empty_point;
+      if (ep) {
+        const [x, y] = tf.toPx(ep[0], ep[1]), r1 = (10 / sc).toFixed(2), r2 = (3.5 / sc).toFixed(2);
+        shapes += `<circle cx="${x}" cy="${y}" r="${r1}" fill="#c9a227" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/><circle cx="${x}" cy="${y}" r="${r2}" fill="#000"/>`;
+      }
+      if (this.mpts.length && this.mtool !== 'empty') {
         const dp = this.mpts.length === 2 ? this.zonePoints() : this.mpts;
         const shape = dp.length === 4 ? `<polygon points="${pts(dp)}" fill="#f4d35e" fill-opacity=".3" stroke="#f4d35e" stroke-width="3" stroke-dasharray="8 5" vector-effect="non-scaling-stroke"/>` : dp.length === 2 ? `<polyline points="${pts(dp)}" stroke="#f4d35e" stroke-width="5" stroke-dasharray="10 6" fill="none" vector-effect="non-scaling-stroke"/>` : '';
         const sc = (this.mz && this.mz.s) || 1, rr = (7 / sc).toFixed(2);
@@ -497,13 +510,15 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
       } else if (this.tab === 'map') {
         const A = mapA(); const mrooms = A.rooms || rooms; const zones = this.curZones();
         const rname = id => (mrooms.find(r => r.id === id) || {}).name || ('Habitación ' + id);
-        const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Nueva habitación', 'mdi:vector-square-plus', '#d4a95f']];
-        const help = { wall: 'Toca el principio y el final de la pared en el mapa. Pellizca para ampliar y arrastra con dos dedos para moverte.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
+        const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Nueva habitación', 'mdi:vector-square-plus', '#d4a95f'], ['empty', 'Punto de vaciado', 'mdi:delete-variant', '#c9a227']];
+        const help = { wall: 'Toca el principio y el final de la pared en el mapa. Pellizca para ampliar y arrastra con dos dedos para moverte.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', empty: 'Toca en el mapa dónde quieres que Rufus te espere cuando el depósito esté lleno (por ejemplo, junto al cubo de basura). Se marca con un círculo dorado.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
         const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
         const btnS = (bg, col) => `cursor:pointer;height:44px;padding:0 16px;border-radius:12px;background:${bg};color:${col || '#fff'};font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px`;
         const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>
             <input id="rbNewRoom" placeholder="Nombre de la habitación nueva" maxlength="20" value="${esc(this.newRoomName || '')}" oninput="window.__rbEd.newRoomName=this.value" style="height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.05);color:var(--primary-text-color);font-size:15px;padding:0 12px">` : '';
-        const toolPanel = this.mtool ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitBox}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Crear habitación' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : '';
+        const toolPanel = this.mtool ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">${help[this.mtool]}</div>${splitBox}<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveShape()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>${this.mtool === 'split' ? 'Crear habitación' : this.mtool === 'empty' ? 'Guardar punto' : 'Guardar en el robot'}</div><div onpointerup="window.__rbEd.mapTool(null)" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : '';
+        const epSet = !!attrs().empty_point, parked = !!attrs().parked;
+        const emptyBox = `<div style="font-size:13px;color:var(--secondary-text-color)">${epSet ? 'Cuando el depósito esté lleno, al acabar de limpiar Rufus irá al círculo dorado y te esperará allí. Al pulsar «Ya lo he vaciado» vuelve a la base.' : 'Marca con «Punto de vaciado» dónde quieres que Rufus te espere cuando el depósito esté lleno.'}${parked ? ' <b style="color:#c9a227">Ahora mismo te está esperando.</b>' : ''}</div>${epSet ? `<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.goEmpty()" style="${btnS('rgba(201,162,39,.2)', '#e0c060')};flex:1"><ha-icon icon="mdi:map-marker-path" style="--mdc-icon-size:20px"></ha-icon>Ir ahora</div><div onpointerup="window.__rbEd.mapTool('empty')" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')}">Mover</div><div onpointerup="window.__rbEd.clearEmpty()" style="${btnS('rgba(224,122,115,.18)', '#e07a73')}">Quitar</div></div>` : ''}`;
         const ed = this.edit;
         const editPanel = ed ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">Editando ${ed.wall ? 'la pared' : 'la zona'} ${ed.i + 1}. Arrastra los puntos amarillos para ${ed.wall ? 'cambiar sus extremos' : 'cambiar su tamaño'} y el azul para moverla. Puedes ampliar el mapa con dos dedos.</div><div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveEdit()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar cambios</div><div onpointerup="window.__rbEd.deleteEdit()" style="${btnS('rgba(224,122,115,.18)', '#e07a73')};height:48px">Borrar</div><div onpointerup="window.__rbEd.cancelEdit()" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : (!this.mtool && zones.length ? '<div style="font-size:13px;color:var(--secondary-text-color)">Toca una pared o zona en el mapa (o «Editar» en la lista) para cambiarla de sitio o de tamaño.</div>' : '');
         const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.startEdit(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:${this.edit && this.edit.i === i ? '#f4d35e' : 'rgba(244,211,94,.15)'};color:${this.edit && this.edit.i === i ? '#000' : '#f4d35e'};font-size:13px;font-weight:700">Editar</div><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
@@ -527,6 +542,8 @@ if (!window.__rbEd || window.__rbEd.v !== 11) {
             <div style="display:grid;grid-template-columns:${this.narrow ? '1fr' : 'minmax(0,1fr) minmax(0,1.4fr)'};gap:18px;align-items:start">
               <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
                 ${sec('Paredes y zonas en el robot')}${zoneList}
+                <div style="margin-top:10px">${sec('Punto de vaciado')}</div>
+                ${emptyBox}
                 <div style="margin-top:10px">${sec('Mapa')}</div>
                 <div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.askMap('remap')" style="${btnS(this.confirm === 'remap' ? '#4f8fd6' : 'rgba(79,143,214,.2)', this.confirm === 'remap' ? '#fff' : '#8db8e8')};flex:1"><ha-icon icon="mdi:map-search-outline" style="--mdc-icon-size:20px"></ha-icon>Mapear de nuevo</div><div onpointerup="window.__rbEd.askMap('delmap')" style="${btnS(this.confirm === 'delmap' ? '#e07a73' : 'rgba(224,122,115,.18)', this.confirm === 'delmap' ? '#fff' : '#e07a73')};flex:1"><ha-icon icon="mdi:map-remove" style="--mdc-icon-size:20px"></ha-icon>Borrar mapa</div></div>
                 ${confirmBox}

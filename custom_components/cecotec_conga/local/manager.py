@@ -100,6 +100,18 @@ class ScheduleManager:
         await self.hass.async_add_executor_job(self._send_options)
         await self.hass.async_add_executor_job(self.client.query_orders)
 
+    # ------------------------------------------------ emptying point
+    @property
+    def empty_point(self) -> list[float] | None:
+        point = self._data.get("empty_point")
+        return list(point) if point else None
+
+    async def async_set_empty_point(self, point: list[float] | None) -> None:
+        self._data["empty_point"] = [round(float(point[0]), 3), round(float(point[1]), 3)] if point else None
+        self.client.empty_point = self._data["empty_point"]
+        await self._store.async_save(self._data)
+        self._notify()
+
     # ------------------------------------------------ walls and zones
     async def async_set_zones(self, zones: list[dict[str, Any]]) -> None:
         """Send walls and zones to the robot and keep a copy to restore them."""

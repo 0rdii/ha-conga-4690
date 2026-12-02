@@ -232,3 +232,51 @@ delete_map:
 start_mapping:
   name: Map again (local mode)
   description: The robot explores the house and builds a new map, which replaces the current one when it finishes.
+
+go_to_point:
+  name: Go to a point (local mode)
+  description: The robot goes to a point of the map and waits there (it leaves the base first if it is charging).
+  fields:
+    x:
+      name: X (metres)
+      required: true
+      selector:
+        number:
+          min: -100
+          max: 100
+          step: 0.01
+          mode: box
+    y:
+      name: Y (metres)
+      required: true
+      selector:
+        number:
+          min: -100
+          max: 100
+          step: 0.01
+          mode: box
+
+set_empty_point:
+  name: Set emptying point (local mode)
+  description: Where the robot waits when the dust bin is full and it finishes cleaning. Without x and y, the point is removed.
+  fields:
+    x:
+      name: X (metres)
+      selector:
+        number:
+          min: -100
+          max: 100
+          step: 0.01
+          mode: box
+    y:
+      name: Y (metres)
+      selector:
+        number:
+          min: -100
+          max: 100
+          step: 0.01
+          mode: box
+
+go_to_empty_point:
+  name: Go to the emptying point (local mode)
+  description: Send the robot to the emptying point now; it waits there until "Dust bin emptied" is pressed.

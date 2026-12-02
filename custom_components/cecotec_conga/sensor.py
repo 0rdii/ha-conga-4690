@@ -233,6 +233,8 @@ def _status_label(mode: str | None, lang: str) -> str:
         "fullcharge": {"es": "Cargado", "en": "Charged"},
         "backcharge": {"es": "Volviendo a base", "en": "Returning to dock"},
         "pause": {"es": "Pausado", "en": "Paused"},
+        "goto": {"es": "Yendo al punto de vaciado", "en": "Going to the emptying point"},
+        "waiting": {"es": "Esperando a que vacíes el depósito", "en": "Waiting to be emptied"},
         "idle": {"es": "Inactivo", "en": "Idle"},
         "error": {"es": "Error", "en": "Error"},
         "unknown": {"es": "Desconocido", "en": "Unknown"},
@@ -293,4 +295,6 @@ class CongaSchedulesSensor(SensorEntity):
             "rooms": self._manager.rooms(),
             "options": self._manager.options,
             "synced": self._manager.synced,
+            "empty_point": self._manager.empty_point,
+            "parked": self._manager.client.parked,
         }

@@ -200,8 +200,10 @@ class CongaVacuum(StateVacuumEntity, CongaEntity):
     @property
     def state(self):
         """Return the vacuum status."""
-        if self._state == "sweep":
+        if self._state in ("sweep", "goto"):
             return STATE_CLEANING
+        if self._state == "waiting":
+            return STATE_IDLE
         elif self._state == "backcharge" or self._state == "DustCenterWorking":
             return STATE_RETURNING
         elif self._state == "fullcharge" or self._state == "charge":
