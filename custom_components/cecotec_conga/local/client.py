@@ -683,7 +683,7 @@ class CongaLocal(Conga):
             and not park.get("stopped")
             and time.monotonic() - park["sent"] > 3
             and _int(data.get("workMode")) == NAV_WORK_MODE
-            and (_int(data.get("cleanTime")) > 0 or _int(data.get("cleanSize")) > 0)
+            and _int(data.get("cleanSize")) > 0  # cleanTime counts the trip too
         ):
             # It started the square at the point: stop it. The trip stays open,
             # so if it then heads home that is cancelled too.
