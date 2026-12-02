@@ -39,9 +39,9 @@ WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
 WAIT_MIN_BATTERY = 20
 NAV_WORK_MODE = 7
 SPOT_HALF_SIDE = 0.75
-# Measured on a 4690: with the target 0.75 m off in y it ended 0.65 m past the
-# point, so the end corner is almost level with the square's centre in y.
-SPOT_DY = 0.10  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
+# Measured on a 4690 (two tries): the end corner sits about 0.25 m from the
+# square centre in y, not a full half side.
+SPOT_DY = 0.25  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
