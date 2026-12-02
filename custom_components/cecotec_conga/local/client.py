@@ -571,3 +571,9 @@ class CongaLocal(Conga):
             self.update_rooms({room_id: {"name": name}})
         except CongaError as exc:
             _LOGGER.debug("Could not name the new room: %s", exc)
+
+    def go_to_point(self, x: float, y: float, as_text: bool = False, ctrl_value: int = 1) -> None:
+        """Send the robot to a point of the map (set_navigation)."""
+        px: Any = f"{float(x):.3f}" if as_text else round(float(x), 3)
+        py: Any = f"{float(y):.3f}" if as_text else round(float(y), 3)
+        self._send({"control": "set_navigation", "mapid": self.map_id(), "ctrl_value": int(ctrl_value), "point_x": px, "point_y": py})

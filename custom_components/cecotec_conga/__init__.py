@@ -388,6 +388,14 @@ def _async_register_local_services(hass):
     probes["range"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | sed -n '{a},{b}p' | grep -v '^_Z'"
     probes["find"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | grep -n -E '{re}' | grep -v ':_Z' | head -80"
 
+    async def async_debug_goto(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(
+                manager.client.go_to_point, call.data["x"], call.data["y"], call.data.get("as_text", False), call.data.get("ctrl_value", 1)
+            )
+
+    hass.services.async_register(DOMAIN, "debug_goto", async_debug_goto, schema=vol.Schema({vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float), vol.Optional("as_text"): bool, vol.Optional("ctrl_value"): int}))
+
     async def async_debug_probe(call):
         from .local.robot_ssh import RobotSSH
         from .const import CONF_HOST, CONF_SSH_PASSWORD
