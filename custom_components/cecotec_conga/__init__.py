@@ -94,6 +94,7 @@ async def async_setup_entry(hass, entry):
         sn0 = devices[0]["sn"] if devices else None
         conga_client.bin_full = lambda: bool(sn0) and dustbin_meter.is_full_recommended(sn0)
         conga_client.empty_point = schedules.empty_point
+        conga_client.trip_allowed = schedules.trip_allowed
 
     hass.data[DOMAIN][entry.entry_id] = {
         "controller": conga_client,
@@ -388,7 +389,9 @@ def _async_register_local_services(hass):
     async def async_set_empty_point(call):
         for manager in _local_managers(hass):
             point = [call.data["x"], call.data["y"]] if "x" in call.data else None
-            await manager.async_set_empty_point(point)
+            if point is None and "only_when" in call.data:
+                point = manager.empty_point  # only changing the conditions
+            await manager.async_set_empty_point(point, call.data.get("only_when"))
 
     async def async_go_to_empty_point(call):
         for manager in _local_managers(hass):
@@ -398,6 +401,12 @@ def _async_register_local_services(hass):
     hass.services.async_register(DOMAIN, "go_to_point", async_go_to_point, schema=_XY)
     hass.services.async_register(
         DOMAIN, "set_empty_point", async_set_empty_point,
-        schema=vol.Schema({vol.Inclusive("x", "xy"): vol.Coerce(float), vol.Inclusive("y", "xy"): vol.Coerce(float)}),
+        schema=vol.Schema(
+            {
+                vol.Inclusive("x", "xy"): vol.Coerce(float),
+                vol.Inclusive("y", "xy"): vol.Coerce(float),
+                vol.Optional("only_when"): cv.entity_ids,
+            }
+        ),
     )
     hass.services.async_register(DOMAIN, "go_to_empty_point", async_go_to_empty_point, schema=EMPTY_SCHEMA)

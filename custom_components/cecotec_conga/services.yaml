@@ -258,8 +258,14 @@ go_to_point:
 
 set_empty_point:
   name: Set emptying point (local mode)
-  description: Where the robot waits when the dust bin is full and it finishes cleaning. Without x and y, the point is removed.
+  description: Where the robot waits when the dust bin is full and it finishes cleaning. Without x and y, the point is removed (unless only only_when is given).
   fields:
+    only_when:
+      name: Only when
+      description: The automatic trip only happens while all these entities are on (for example someone home and notice hours). Empty list = always.
+      selector:
+        entity:
+          multiple: true
     x:
       name: X (metres)
       selector:

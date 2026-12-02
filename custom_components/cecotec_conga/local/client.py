@@ -34,7 +34,9 @@ FAULT_GO_HOME = 2102  # finished, heading to the base
 FAULT_CHARGING = 2103
 FAULT_CHARGE_DONE = 2105
 PARK_WINDOW = 15 * 60  # seconds a trip to a point may take
-UNDOCK_DELAY = 8  # seconds from "start" until the robot is off the base
+UNDOCK_DELAY = 8
+WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
+WAIT_MIN_BATTERY = 20  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
@@ -77,6 +79,9 @@ class CongaLocal(Conga):
         # Going to a point and staying there (the robot heads home on arrival).
         self.empty_point: list[float] | None = None
         self.bin_full: Callable[[], bool] = lambda: False
+        # Extra conditions for the automatic trip (someone home, notice hours...).
+        self.trip_allowed: Callable[[], bool] = lambda: True
+        self._parked_since = 0.0
         self._park: dict[str, Any] | None = None
         self.parked = False
         self._last_fault = 0
@@ -150,6 +155,8 @@ class CongaLocal(Conga):
             self._refresh_known_plans()
             if self._park and self._park.get("sent"):
                 return {**self._shadow, "mode": "goto"}
+            if self.parked:
+                self._check_wait(self._shadow)
             if self.parked:
                 return {**self._shadow, "mode": "waiting"}
             return self._shadow
@@ -666,9 +673,10 @@ class CongaLocal(Conga):
                 _LOGGER.info("Robot reached the point; waiting there")
                 self._park = None
                 self.parked = True
+                self._parked_since = now
                 self._server.send({"control": "set_mode", "mapid": 0, "type": 3, "value": 0})
                 return
-            if not park and not self._bin_trip_done and self.empty_point and self.bin_full():
+            if not park and not self._bin_trip_done and self.empty_point and self.bin_full() and self.trip_allowed():
                 # Cleaning finished with a full dust bin: go to the emptying point.
                 _LOGGER.info("Dust bin full: going to the emptying point instead of the base")
                 self._bin_trip_done = True
@@ -677,3 +685,12 @@ class CongaLocal(Conga):
         if fault in (FAULT_CHARGING, FAULT_CHARGE_DONE):
             self.parked = False
             self._bin_trip_done = False
+
+    def _check_wait(self, shadow: dict[str, Any]) -> None:
+        """Do not let the robot run flat waiting: back to the base after a while or on low battery."""
+        battery = int(shadow.get("battery") or 0)
+        waited = time.monotonic() - self._parked_since
+        if (battery and battery <= WAIT_MIN_BATTERY) or waited > WAIT_MAX_SECONDS:
+            _LOGGER.info("Stopped waiting at the emptying point (battery %s%%, %d min): back to the base", battery, waited // 60)
+            self.parked = False
+            self._send({"control": "set_mode", "mapid": 0, "type": 3, "value": 1})

@@ -106,8 +106,22 @@ class ScheduleManager:
         point = self._data.get("empty_point")
         return list(point) if point else None
 
-    async def async_set_empty_point(self, point: list[float] | None) -> None:
+    @property
+    def empty_point_conditions(self) -> list[str]:
+        return list(self._data.get("empty_point_only_when") or [])
+
+    def trip_allowed(self) -> bool:
+        """Every entity in only_when must be on (someone home, notice hours...)."""
+        for entity_id in self.empty_point_conditions:
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state not in ("on", "home"):
+                return False
+        return True
+
+    async def async_set_empty_point(self, point: list[float] | None, only_when: list[str] | None = None) -> None:
         self._data["empty_point"] = [round(float(point[0]), 3), round(float(point[1]), 3)] if point else None
+        if only_when is not None:
+            self._data["empty_point_only_when"] = list(only_when)
         self.client.empty_point = self._data["empty_point"]
         await self._store.async_save(self._data)
         self._notify()
