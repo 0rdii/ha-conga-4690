@@ -38,7 +38,8 @@ UNDOCK_DELAY = 8
 WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
 WAIT_MIN_BATTERY = 20
 ARRIVE_RADIUS = 0.3  # metres from the point that count as arrived
-TRIP_POLL_SECONDS = 2  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
+TRIP_POLL_SECONDS = 2
+NAV_WORK_MODE = 7  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
@@ -664,10 +665,22 @@ class CongaLocal(Conga):
             fault = int(raw)
         except (TypeError, ValueError):
             return
+        now = time.monotonic()
+        park = self._park
+        # Arrived: in navigation mode (7) the robot starts cleaning a square
+        # around the point, and cleanTime / cleanSize begin to count. Stop it.
+        if park and park.get("sent") and now - park["sent"] > 3 and _int(data.get("workMode")) == NAV_WORK_MODE:
+            if _int(data.get("cleanTime")) > 0 or _int(data.get("cleanSize")) > 0:
+                _LOGGER.info("Robot at the point (it started its cleaning square): stopping it there")
+                self._park = None
+                self.parked = True
+                self._parked_since = now
+                self._last_fault = fault
+                self._server.send({"control": "set_mode", "mapid": 0, "type": 4, "value": 2})
+                return
         previous, self._last_fault = self._last_fault, fault
         if fault == previous:
             return
-        now = time.monotonic()
         park = self._park
         if park and now > park["until"]:
             self._park = park = None
@@ -724,3 +737,10 @@ class CongaLocal(Conga):
         self.parked = True
         self._parked_since = time.monotonic()
         self._server.send({"control": "set_mode", "mapid": 0, "type": 4, "value": 2})
+
+
+def _int(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
