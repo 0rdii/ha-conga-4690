@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 13) {
+if (!window.__rbEd || window.__rbEd.v !== 14) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 13) {
     return { toPx, toM };
   };
   const ed = {
-    v: 13, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 14, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -107,8 +107,14 @@ if (!window.__rbEd || window.__rbEd.v !== 13) {
     async callSvc(svc, data, ok) {
       this.msg = 'Guardando…'; this.busy = true; this.render();
       let done = false;
-      try { await H().callService('cecotec_conga', svc, data); this.msg = ok; done = true; }
-      catch (e) { this.msg = '⚠️ ' + (e && e.message ? e.message : 'Error'); }
+      try {
+        // Never hang on "Guardando…" (Home Assistant restarting, connection lost…).
+        await Promise.race([
+          H().callService('cecotec_conga', svc, data),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('Home Assistant no responde. Espera un momento y vuelve a intentarlo.')), 20000)),
+        ]);
+        this.msg = ok; done = true;
+      } catch (e) { this.msg = '⚠️ ' + (e && e.message ? e.message : (e && e.error && e.error.message) || 'Error'); }
       this.busy = false;
       setTimeout(() => this.render(), 300);
       return done;
@@ -173,7 +179,7 @@ if (!window.__rbEd || window.__rbEd.v !== 13) {
       const lab = vp.querySelector('#rbZoomLbl'); if (lab) lab.textContent = z.s > 1.01 ? z.s.toFixed(1) + '×' : '';
     },
     zoomBy(f, cx, cy) {
-      const vp = this.el.querySelector('#rbMapVp'); if (!vp) return;
+      const vp = this.el && this.el.querySelector('#rbMapVp'); if (!vp) return;
       const z = this.mz, r = vp.getBoundingClientRect();
       const px = cx == null ? r.width / 2 : cx - r.left, py = cy == null ? r.height / 2 : cy - r.top;
       const ns = Math.min(8, Math.max(1, z.s * f));
@@ -237,13 +243,13 @@ if (!window.__rbEd || window.__rbEd.v !== 13) {
     },
     pzWheel(ev) { ev.preventDefault(); this.zoomBy(Math.exp(-ev.deltaY * 0.0015), ev.clientX, ev.clientY); },
     toMetres(cx, cy) {
-      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
+      const svg = this.el && this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
       const r = svg.getBoundingClientRect(), A = mapA();
       const tf = affine(A.calibration_points); if (!tf) return null;
       return tf.toM((cx - r.left) / r.width * A.width, (cy - r.top) / r.height * A.height);
     },
     toScreen(m) {
-      const svg = this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
+      const svg = this.el && this.el.querySelector('#rbMapIn svg'); if (!svg) return null;
       const r = svg.getBoundingClientRect(), A = mapA();
       const tf = affine(A.calibration_points); if (!tf) return null;
       const [px, py] = tf.toPx(m[0], m[1]);
