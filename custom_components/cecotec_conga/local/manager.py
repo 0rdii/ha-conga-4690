@@ -122,7 +122,8 @@ class ScheduleManager:
     def spot_half(self) -> float:
         from .client import SPOT_HALF_SIDE
 
-        return float(self._data.get("spot_half") or SPOT_HALF_SIDE)
+        value = self._data.get("spot_half")
+        return float(SPOT_HALF_SIDE if value is None else value)
 
     async def async_set_empty_point(
         self, point: list[float] | None, only_when: list[str] | None = None, square_half: float | None = None

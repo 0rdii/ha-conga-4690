@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 15) {
+if (!window.__rbEd || window.__rbEd.v !== 16) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 15) {
     return { toPx, toM };
   };
   const ed = {
-    v: 15, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 16, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -452,9 +452,9 @@ if (!window.__rbEd || window.__rbEd.v !== 15) {
       if (ep) {
         const [x, y] = tf.toPx(ep[0], ep[1]), r1 = (10 / sc).toFixed(2), r2 = (3.5 / sc).toFixed(2);
         // the square the robot cleans on arrival; it ends on its corner = the point
-        const hs = Number(attrs().spot_half || 0.75), cx = ep[0] + hs, cy = ep[1] - hs;
+        const hs = Number(attrs().spot_half == null ? 0.75 : attrs().spot_half), cx = ep[0] - hs, cy = ep[1] + hs;
         const sq = [[cx - hs, cy - hs], [cx + hs, cy - hs], [cx + hs, cy + hs], [cx - hs, cy + hs]];
-        shapes += `<polygon points="${pts(sq)}" fill="#c9a227" fill-opacity=".08" stroke="#c9a227" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>`;
+        if (hs > 0) shapes += `<polygon points="${pts(sq)}" fill="#c9a227" fill-opacity=".08" stroke="#c9a227" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>`;
         shapes += `<circle cx="${x}" cy="${y}" r="${r1}" fill="#c9a227" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/><circle cx="${x}" cy="${y}" r="${r2}" fill="#000"/>`;
       }
       if (this.mpts.length && this.mtool !== 'empty') {

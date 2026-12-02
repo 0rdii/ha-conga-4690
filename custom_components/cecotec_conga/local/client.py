@@ -37,6 +37,7 @@ PARK_WINDOW = 15 * 60  # seconds a trip to a point may take
 UNDOCK_DELAY = 8
 WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
 WAIT_MIN_BATTERY = 20
+NAV_WORK_MODE = 7
 SPOT_HALF_SIDE = 0.75  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
@@ -617,13 +618,15 @@ class CongaLocal(Conga):
         """
         if not self._server.robot_connected:
             raise CongaError("The robot is not connected to the local cloud")
-        # On arrival the robot cleans a square around the target and ends at its
-        # corner that the dashboard map shows bottom-right (robot x smaller,
-        # y larger). Aim at the centre that puts that corner on the point.
+        # On arrival the robot cleans a square around the target and ends at the
+        # corner centre + (half, -half). Aim at the centre that puts that corner
+        # on the point. With half = 0 it aims at the point and is stopped as soon
+        # as it starts the square.
         half = self.spot_half
         self._park = {
-            "x": float(x) + half,
-            "y": float(y) - half,
+            "x": float(x) - half,
+            "y": float(y) + half,
+            "direct": half <= 0,
             "point": [float(x), float(y)],
             "until": time.monotonic() + PARK_WINDOW,
             "sent": 0.0,
@@ -672,6 +675,23 @@ class CongaLocal(Conga):
             fault = int(raw)
         except (TypeError, ValueError):
             return
+        park = self._park
+        if (
+            park
+            and park.get("direct")
+            and park.get("sent")
+            and not park.get("stopped")
+            and time.monotonic() - park["sent"] > 3
+            and _int(data.get("workMode")) == NAV_WORK_MODE
+            and (_int(data.get("cleanTime")) > 0 or _int(data.get("cleanSize")) > 0)
+        ):
+            # It started the square at the point: stop it. The trip stays open,
+            # so if it then heads home that is cancelled too.
+            _LOGGER.info("Robot at the point (started its square): stopping it")
+            park["stopped"] = True
+            self.parked = True
+            self._parked_since = time.monotonic()
+            self._server.send({"control": "set_mode", "mapid": 0, "type": 4, "value": 0})
         previous, self._last_fault = self._last_fault, fault
         if fault == previous:
             return
