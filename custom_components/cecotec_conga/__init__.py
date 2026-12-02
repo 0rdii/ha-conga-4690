@@ -385,6 +385,7 @@ def _async_register_local_services(hass):
         "ctx": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{2,}' $p > /tmp/rs.txt; n=$(grep -n -m1 'set_navigation' /tmp/rs.txt | cut -d: -f1); sed -n \"$((n-60)),$((n+60))p\" /tmp/rs.txt; rm -f /tmp/rs.txt",
     }
 
+    probes["logs"] = "ls -la /tmp /var/log /mnt/UDISK 2>/dev/null | grep -i -E 'log|txt' | head -30; for f in $(find /tmp /var/log /mnt/UDISK -maxdepth 3 -type f \\( -name '*.log' -o -name '*log*' \\) 2>/dev/null | head -30); do c=$(grep -a -c -E '{re}' $f 2>/dev/null); [ \"$c\" != 0 ] && echo \"## $f $c\" && grep -a -E '{re}' $f | tail -15; done"
     probes["range"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | sed -n '{a},{b}p' | grep -v '^_Z'"
     probes["find"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | grep -n -E '{re}' | grep -v ':_Z' | head -80"
 
@@ -395,6 +396,13 @@ def _async_register_local_services(hass):
             )
 
     hass.services.async_register(DOMAIN, "debug_goto", async_debug_goto, schema=vol.Schema({vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float), vol.Optional("as_text"): bool, vol.Optional("ctrl_value"): int}))
+
+    async def async_debug_raw(call):
+        import json as _json
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client._send, _json.loads(call.data["json"]))
+
+    hass.services.async_register(DOMAIN, "debug_raw", async_debug_raw, schema=vol.Schema({vol.Required("json"): cv.string}))
 
     async def async_debug_probe(call):
         from .local.robot_ssh import RobotSSH
