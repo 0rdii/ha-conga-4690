@@ -375,3 +375,21 @@ def _async_register_local_services(hass):
     hass.services.async_register(DOMAIN, SERVICE_DELETE_ROOM, async_delete_room, schema=DELETE_ROOM_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_DELETE_MAP, async_delete_map, schema=EMPTY_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_START_MAPPING, async_start_mapping, schema=EMPTY_SCHEMA)
+
+    # TEMPORARY: read-only look at the robot firmware, fixed commands only.
+    probes = {
+        "exe": "ls -l /proc/$(pidof RobotApp)/exe; ls -la /usr/bin | grep -i robot; which strings grep",
+        "nav": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{3,}' $p | grep -n -i -E 'navigation|navi|PointX|pointx|target|goto|go_to|guide|dest' | head -150",
+        "ctx": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{2,}' $p > /tmp/rs.txt; n=$(grep -n -m1 'set_navigation' /tmp/rs.txt | cut -d: -f1); sed -n \"$((n-60)),$((n+60))p\" /tmp/rs.txt; rm -f /tmp/rs.txt",
+    }
+
+    async def async_debug_probe(call):
+        from .local.robot_ssh import RobotSSH
+        from .const import CONF_HOST, CONF_SSH_PASSWORD
+        for entry in hass.config_entries.async_entries(DOMAIN):
+            if CONF_HOST not in entry.data:
+                continue
+            out = await hass.async_add_executor_job(RobotSSH(entry.data[CONF_HOST], entry.data.get(CONF_SSH_PASSWORD)).probe, probes[call.data["which"]])
+            _LOGGER.warning("PROBE %s:\n%s", call.data["which"], out[:20000])
+
+    hass.services.async_register(DOMAIN, "debug_probe", async_debug_probe, schema=vol.Schema({vol.Required("which"): vol.In(list(probes))}))

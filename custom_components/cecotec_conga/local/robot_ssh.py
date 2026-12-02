@@ -168,6 +168,13 @@ class RobotSSH:
         finally:
             client.close()
 
+    def probe(self, command: str) -> str:
+        client = self._connect()
+        try:
+            return self._run(client, command, timeout=60)
+        finally:
+            client.close()
+
     def restart_robotapp(self) -> None:
         client = self._connect()
         try:
