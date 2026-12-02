@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 17) {
+if (!window.__rbEd || window.__rbEd.v !== 18) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 17) {
     return { toPx, toM };
   };
   const ed = {
-    v: 17, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 18, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -52,7 +52,7 @@ if (!window.__rbEd || window.__rbEd.v !== 17) {
       if (this.tab === 'plans') this.pick(idx == null ? (plans.length ? 0 : -1) : idx, true);
       this.opts = Object.assign({}, attrs().options || {});
       this.roomSel = []; this.msg = '';
-      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null; this.mz = { s: 1, x: 0, y: 0 }; this.edit = null;
+      this.mtool = null; this.mpts = []; this.mroom = null; this.mergeSel = []; this.delRoom = null; this.confirm = null; this.mz = { s: 1, x: 0, y: 0 }; this.edit = null; this.delAsk = null;
       if (!this.el) {
         this.el = document.createElement('div');
         this.el.id = '__rbEditor';
@@ -401,6 +401,13 @@ if (!window.__rbEd || window.__rbEd.v !== 17) {
       this.mtool = null; this.mpts = []; this.newRoomName = '';
       [3000, 8000].forEach(t => setTimeout(() => this.render(), t));
     },
+    // Borrar asks for a second tap, so a stray touch cannot wipe a wall.
+    async askDel(i) {
+      clearTimeout(this._delT);
+      if (this.delAsk === i) { this.delAsk = null; this.edit = null; await this.delZone(i); return; }
+      this.delAsk = i; this.msg = 'Pulsa otra vez «¿Seguro?» para borrarla.'; this.render();
+      this._delT = setTimeout(() => { if (this.delAsk === i) { this.delAsk = null; this.msg = ''; this.render(); } }, 5000);
+    },
     async delZone(i) {
       const zones = this.curZones().filter((_, k) => k !== i);
       await this.putZones(zones, '✔ Borrado del robot');
@@ -530,8 +537,8 @@ if (!window.__rbEd || window.__rbEd.v !== 17) {
         const epSet = !!attrs().empty_point, parked = !!attrs().parked;
         const emptyBox = `<div style="font-size:13px;color:var(--secondary-text-color)">${epSet ? 'Cuando el depósito esté lleno, al acabar de limpiar Rufus irá al círculo dorado y te esperará allí. Al pulsar «Ya lo he vaciado» vuelve a la base (y si nadie lo vacía en 3 horas o le queda poca batería, vuelve solo).' + ((attrs().empty_point_only_when || []).length ? ' Solo lo hace si: ' + attrs().empty_point_only_when.map(id => esc(((H().states[id] || {}).attributes || {}).friendly_name || id)).join(' y ') + '.' : '') : 'Marca con «Punto de vaciado» dónde quieres que Rufus te espere cuando el depósito esté lleno.'}${parked ? ' <b style="color:#c9a227">Ahora mismo te está esperando.</b>' : ''}</div>${epSet ? `<div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.goEmpty()" style="${btnS('rgba(201,162,39,.2)', '#e0c060')};flex:1"><ha-icon icon="mdi:map-marker-path" style="--mdc-icon-size:20px"></ha-icon>Ir ahora</div><div onpointerup="window.__rbEd.mapTool('empty')" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')}">Mover</div><div onpointerup="window.__rbEd.clearEmpty()" style="${btnS('rgba(224,122,115,.18)', '#e07a73')}">Quitar</div></div>` : ''}`;
         const ed = this.edit;
-        const editPanel = ed ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">Editando ${ed.wall ? 'la pared' : 'la zona'} ${ed.i + 1}. Arrastra los puntos amarillos para ${ed.wall ? 'cambiar sus extremos' : 'cambiar su tamaño'} y el azul para moverla. Puedes ampliar el mapa con dos dedos.</div><div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveEdit()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar cambios</div><div onpointerup="window.__rbEd.deleteEdit()" style="${btnS('rgba(224,122,115,.18)', '#e07a73')};height:48px">Borrar</div><div onpointerup="window.__rbEd.cancelEdit()" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : (!this.mtool && zones.length ? '<div style="font-size:13px;color:var(--secondary-text-color)">Toca una pared o zona en el mapa (o «Editar» en la lista) para cambiarla de sitio o de tamaño.</div>' : '');
-        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.startEdit(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:${this.edit && this.edit.i === i ? '#f4d35e' : 'rgba(244,211,94,.15)'};color:${this.edit && this.edit.i === i ? '#000' : '#f4d35e'};font-size:13px;font-weight:700">Editar</div><div onpointerup="window.__rbEd.delZone(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:rgba(224,122,115,.18);color:#e07a73;font-size:13px;font-weight:700">Borrar</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
+        const editPanel = ed ? `<div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;background:rgba(244,211,94,.06);border:1px solid rgba(244,211,94,.25)"><div style="font-size:14px;color:#f4d35e">Editando ${ed.wall ? 'la pared' : 'la zona'} ${ed.i + 1}. Arrastra los puntos amarillos para ${ed.wall ? 'cambiar sus extremos' : 'cambiar su tamaño'} y el azul para moverla. Puedes ampliar el mapa con dos dedos.</div><div style="display:flex;gap:8px"><div onpointerup="window.__rbEd.saveEdit()" style="${btnS('#4f8fd6')};flex:1;height:48px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:20px"></ha-icon>Guardar cambios</div><div onpointerup="window.__rbEd.askDel(${ed.i})" style="${this.delAsk === ed.i ? btnS('#e07a73') : btnS('rgba(224,122,115,.18)', '#e07a73')};height:48px">${this.delAsk === ed.i ? '¿Seguro?' : 'Borrar'}</div><div onpointerup="window.__rbEd.cancelEdit()" style="${btnS('rgba(255,255,255,.08)', 'var(--primary-text-color)')};height:48px">Cancelar</div></div></div>` : (!this.mtool && zones.length ? '<div style="font-size:13px;color:var(--secondary-text-color)">Toca una pared o zona en el mapa (o «Editar» en la lista) para cambiarla de sitio o de tamaño.</div>' : '');
+        const zoneList = zones.length ? zones.map((z, i) => `<div style="display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05)"><ha-icon icon="${(z.wall || z.points_m.length === 2) ? 'mdi:wall' : z.kind === 'nomop' ? 'mdi:water-off' : 'mdi:cancel'}" style="--mdc-icon-size:20px;color:${z.kind === 'nomop' ? '#4fb5a8' : '#e07a73'}"></ha-icon><span style="flex:1;font-size:14px">${esc(z.name || ((z.wall || z.points_m.length === 2) ? 'Pared' : 'Zona'))} ${i + 1}</span><div onpointerup="window.__rbEd.startEdit(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:${this.edit && this.edit.i === i ? '#f4d35e' : 'rgba(244,211,94,.15)'};color:${this.edit && this.edit.i === i ? '#000' : '#f4d35e'};font-size:13px;font-weight:700">Editar</div><div onpointerup="window.__rbEd.askDel(${i})" style="cursor:pointer;padding:6px 10px;border-radius:10px;background:${this.delAsk === i ? '#e07a73' : 'rgba(224,122,115,.18)'};color:${this.delAsk === i ? '#fff' : '#e07a73'};font-size:13px;font-weight:700">${this.delAsk === i ? '¿Seguro?' : 'Borrar'}</div></div>`).join('') : '<div style="color:var(--secondary-text-color);font-size:14px">No hay paredes ni zonas guardadas.</div>';
         const delPanel = r => {
           const nb = (r.neighbors && r.neighbors.length ? r.neighbors : mrooms.filter(x => x.id !== r.id).map(x => x.id)).filter(id => id !== r.id);
           return `<div style="display:flex;flex-direction:column;gap:8px;padding:10px;margin:2px 0 6px 36px;border-radius:12px;background:rgba(224,122,115,.08);border:1px solid rgba(224,122,115,.3)">
