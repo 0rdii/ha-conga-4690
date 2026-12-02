@@ -1,162 +1,290 @@
 # Cecotec Conga 4690 for Home Assistant
 
-Custom Home Assistant integration for the Cecotec Conga 4690 robot vacuum.
+Control a **Cecotec Conga 4690** robot vacuum from Home Assistant **without the Cecotec cloud**.
 
-This integration connects to the Cecotec/3irobotix cloud used by the official mobile app and exposes the robot in Home Assistant as a vacuum entity with useful controls and sensors.
+Home Assistant takes the place of the Cecotec servers: the robot talks only to your Home Assistant, over your own network. Schedules, maps, rooms, virtual walls and no-go zones are managed from Home Assistant and stored in the robot, so it keeps cleaning on schedule even when Home Assistant is down.
 
-## Disclaimer
+![Robot tab of a Home Assistant dashboard](docs/dashboard_robot.png)
 
-This project is an independent community integration. It is not affiliated with, endorsed by, sponsored by or supported by Cecotec.
+> This is an independent community project. It is not affiliated with, endorsed by or supported by Cecotec.
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [How it works](#how-it-works)
+- [Installation](#installation)
+- [Setup](#setup)
+- [Entities](#entities)
+- [Services](#services)
+- [Dashboard card (map, walls, zones, schedules)](#dashboard-card)
+- [Emptying point](#emptying-point)
+- [Uninstalling](#uninstalling)
+- [Robot maintenance tools](#robot-maintenance-tools)
+- [Troubleshooting](#troubleshooting)
+- [Upgrading from 2.x (cloud mode)](#upgrading-from-2x-cloud-mode)
+- [Credits and license](#credits-and-license)
 
 ## Features
 
-- Vacuum entity with start, pause, stop and return-to-base controls.
-- Fan speed control from the vacuum entity.
-- Water level control for mopping mode.
-- Cleaning plan start buttons.
-- Connection, battery, cleaning time, cleaned area, map name, house name and current room sensors.
-- Spanish, English and Catalan translations.
-- UI setup through Home Assistant config flow.
+- **No cloud, no account.** The robot connects to Home Assistant instead of the Cecotec servers. Nothing is sent to the internet.
+- **Vacuum entity**: start, pause, stop, return to base, fan speed.
+- **Mopping water level**, cleaning status, battery, cleaned area and time, current map and room.
+- **Live map** as an image entity, drawn from the robot's own map (rooms in colour, walls and zones on top).
+- **Schedules** kept in Home Assistant and copied into the robot, which runs them on its own. Schedules already saved in the robot are imported the first time.
+- **Clean selected rooms now**, clean twice, carpet turbo and do-not-disturb hours.
+- **Virtual walls, no-go zones and no-mop zones**, stored in the robot, with a backup in Home Assistant that is restored if the robot loses them.
+- **Rooms**: rename, set the floor type, merge, split, create (by splitting) and delete (the floor joins a neighbouring room).
+- **Maps**: delete the map or build a new one.
+- **Dust bin counter**: the 4690 has no bin sensor, so Home Assistant counts the m² cleaned since you last emptied it and tells you when it is full.
+- **Emptying point**: when the bin is full, the robot finishes cleaning and waits for you at a point of your choice (for example next to the bin) instead of docking.
+- **Dashboard card** with a full editor for a wall tablet: pinch to zoom the map, draw walls and zones with your finger, edit or delete them, manage rooms and schedules.
+- English, Spanish and Catalan.
 
-## Preview
+## Requirements
 
-![Cecotec Conga 4690 in Home Assistant](assets/home-assistant-device.png)
+- A **Cecotec Conga 4690** (other 3irobotix-based Congas may work but are untested).
+- **SSH access (root) to the robot.** Most 4690 units have it enabled with the factory default password (see [Known SSH passwords](#known-ssh-passwords)).
+- The robot and Home Assistant on the **same network**, and Home Assistant with a fixed IP address (reserve it in your router).
+- Ports **8001, 8002, 8006 and 9090** free on the Home Assistant host (the robot connects to them).
+- For the dashboard card: [button-card](https://github.com/custom-cards/button-card) (frontend, from HACS).
 
-## Installation With HACS
+> **The official Cecotec app stops working** while this integration is installed, because the robot no longer talks to the Cecotec servers. Deleting the integration gives the robot back to the cloud.
 
-1. Open HACS in Home Assistant.
-2. Go to Integrations.
-3. Open the three-dot menu and choose Custom repositories.
-4. Add this repository URL.
-5. Select Integration as the category.
-6. Install Cecotec Conga 4690.
-7. Restart Home Assistant.
-8. Add the integration from Settings > Devices & services.
+## How it works
 
-## Manual Installation
+1. When you add the integration, Home Assistant logs in to the robot over SSH and reads its identifiers (`/mnt/UDISK/config/device_config.ini`).
+2. It adds a marked block to the robot's `/etc/hosts` so the Cecotec/3irobotix server names point to Home Assistant (the original file is saved as `/mnt/UDISK/conga_hosts.original`) and restarts the robot's main program.
+3. From then on the robot connects to Home Assistant exactly as it did to the cloud: Home Assistant answers its update check with "no update", accepts its encrypted connection, receives its status and map, and sends it commands.
 
-Copy the `custom_components/cecotec_conga` folder into your Home Assistant `custom_components` directory:
+The robot keeps its schedules, walls and zones in its own memory, so cleaning on schedule does not depend on Home Assistant being up.
 
-```text
-config/custom_components/cecotec_conga
+## Installation
+
+### With HACS
+
+1. In HACS, open the three-dot menu and choose **Custom repositories**.
+2. Add `https://github.com/0rdii/ha-conga-4690` with the category **Integration**.
+3. Install **Cecotec Conga 4690** and restart Home Assistant.
+
+### Manual
+
+Copy `custom_components/cecotec_conga` into the `custom_components` folder of your Home Assistant configuration and restart Home Assistant.
+
+## Setup
+
+1. Find the robot's IP address in your router (and reserve it, so it does not change).
+2. Go to **Settings > Devices & services > Add integration > Cecotec Conga 4690**.
+3. Fill in:
+   - **Robot IP address**.
+   - **Robot SSH password**: leave it empty to try the factory defaults.
+   - **IP address of this Home Assistant**: filled in automatically; change it only if the robot must reach Home Assistant through another address.
+4. Submit. The robot restarts its program and connects to Home Assistant within a minute. The map appears after the robot sends it (it does so right after connecting).
+
+To change the robot's IP, the SSH password or Home Assistant's IP later, open the integration and choose **⋮ > Reconfigure**. Entities and their history are kept. If another robot answers at the new IP, the change is refused.
+
+## Entities
+
+Entity names start with the robot's name and follow your Home Assistant language (English or Spanish).
+
+| Entity | What it shows / does |
+| --- | --- |
+| Vacuum | Start, pause, stop, return to base, fan speed (Off, Eco, Normal, Turbo). |
+| Select *Ventilador* / *Fregado* | Fan speed and mopping water level (Off, Low, Medium, High). |
+| Buttons *Start cleaning*, *Stop cleaning*, *Return to dock* | One-tap controls. |
+| Button *Dust bin emptied* | Press after emptying the bin: resets the counter, and sends the robot home if it is waiting at the emptying point. Exposed to voice assistants as a scene. |
+| Number *Dust bin threshold* | m² after which the bin counts as full (default 300). |
+| Sensor *Dust bin* | `OK` / `Full`. |
+| Sensor *Area since dust bin emptied* | m² cleaned since the bin was last emptied. |
+| Sensor *Status* | Cleaning, Charging, Returning to dock, Going to the emptying point, Waiting to be emptied… |
+| Sensor *Battery* | Battery %. |
+| Sensors *Clean area*, *Clean time* | Current session. |
+| Sensors *Total cleaned area*, *Total clean time* | Accumulated by Home Assistant. |
+| Sensors *Current room*, *Current map*, *House*, *Map ID*, *Saved maps* | From the robot's map. |
+| Sensor *Schedules* | Number of schedules. Its attributes hold the schedules, rooms, cleaning options, emptying point and sync state (`synced: true` when the robot has the same schedules as Home Assistant). |
+| Binary sensor *Connected* | The robot is connected to Home Assistant. |
+| Image *Map* | The map. Attributes: `calibration_points`, `width`, `height`, `rooms` (with `neighbors`) and `zones`, so a dashboard can turn taps into robot coordinates. |
+
+The entities are refreshed by the robot's own status reports (local push), with a 30 s safety refresh.
+
+## Services
+
+All coordinates are in metres, in the robot's map coordinates (the image entity's `calibration_points` convert them to pixels). Room ids are the ones in the image entity's `rooms` attribute.
+
+| Service | Description |
+| --- | --- |
+| `cecotec_conga.set_schedules` | Replace all schedules (`plans`: name, time, days, rooms, fan, water, twice, enable). Stored in Home Assistant and copied to the robot. |
+| `cecotec_conga.clean_rooms` | Clean the given `rooms` (ids or names) now, optionally `twice`. |
+| `cecotec_conga.set_cleaning_options` | Clean twice, carpet turbo, do-not-disturb hours. |
+| `cecotec_conga.set_zones` | Replace all virtual walls (2 points), no-go zones (`nogo`) and no-mop zones (`nomop`). |
+| `cecotec_conga.update_room` | Rename a room and/or set its floor type. |
+| `cecotec_conga.merge_rooms` | Merge two neighbouring rooms. |
+| `cecotec_conga.split_room` | Split a room along a line, optionally naming the new room. |
+| `cecotec_conga.delete_room` | Delete a room: its floor joins the neighbouring room `into`. |
+| `cecotec_conga.delete_map` | Delete the robot's map (cannot be undone). |
+| `cecotec_conga.start_mapping` | Explore the house and build a new map; it replaces the old one when the robot finishes. |
+| `cecotec_conga.go_to_point` | Send the robot to a point and keep it there. |
+| `cecotec_conga.set_empty_point` | Set or remove the emptying point and its options (see below). |
+| `cecotec_conga.go_to_empty_point` | Send the robot to the emptying point now. |
+
+Example — clean the kitchen and the dining room twice:
+
+```yaml
+action: cecotec_conga.clean_rooms
+data:
+  rooms: [10, 11]
+  twice: true
 ```
 
-Restart Home Assistant, then add the integration from Settings > Devices & services.
+### Notes on walls and zones
 
-## Configuration
+- The robot only keeps out of *areas*: a two-point wall is stored but ignored while cleaning. The integration sends each wall as a 10 cm no-go strip along the line, which the robot respects.
+- The robot answers "OK" to every change but ignores one sent a few seconds after the previous. The integration spaces the commands, compares the robot's map with what was asked and sends the list again if needed.
+- Home Assistant keeps a copy of the walls and zones and sends it again when the robot reconnects and every 30 minutes (only for the same map).
 
-The integration asks for the same account credentials used by the Cecotec mobile app.
+## Dashboard card
 
-The cloud service may allow only one active session at a time. If the mobile app is opened, Home Assistant can be logged out temporarily; the integration retries login automatically when needed.
+`examples/schedules_card_template.js` is a [button-card](https://github.com/custom-cards/button-card) template meant for a wall tablet. It shows the schedules and opens a full-screen editor with three tabs: schedules, clean now and options, and map.
 
-## Local Mode (No Cecotec Cloud)
+![Map editor](docs/map_editor.png)
 
-In local mode Home Assistant replaces the Cecotec cloud. The robot connects to Home Assistant instead of the Cecotec servers, so it keeps working when the cloud loses the robot or its maps, and the map is shown in Home Assistant as an image entity.
+In the map tab you can:
 
-Requirements:
+- **Zoom and move the map**: pinch with two fingers, drag with two fingers (or one when zoomed), or use the + / − buttons. Taps never add a point when you meant to drag.
+- **Draw** a virtual wall (two taps), a no-go zone or a no-mop zone (two opposite corners). Walls drawn almost straight are straightened.
+- **Edit** a wall or zone: tap it on the map (or *Edit* in the list), drag the yellow handles to resize it or the blue one to move it.
+- **Delete** a wall or zone: *Delete*, then *Sure?* within 5 seconds.
+- **Rooms**: rename, floor type, merge two rooms, delete a room (choose the neighbour that takes its floor), create a room by splitting one.
+- **Map**: build a new map or delete it (both ask for confirmation).
+- **Emptying point**: place it, *Go now*, *Move*, *Remove*.
 
-- SSH enabled on the robot (the same access the cloud watchdog uses).
-- Ports 8001, 8002, 8006 and 9090 free on the Home Assistant host.
+To add it:
 
-How it works:
+1. Install button-card from HACS (Frontend).
+2. Add a card to your dashboard with this configuration, pasting the whole content of `examples/schedules_card_template.js` between `[[[` and `]]]`:
 
-1. During setup the integration logs in to the robot over SSH and reads its identifiers from `/mnt/UDISK/config/device_config.ini`.
-2. It adds a marked block to the robot's `/etc/hosts` that points the Cecotec/3irobotix host names to Home Assistant (the original file is kept in `/mnt/UDISK/conga_hosts.original`) and restarts `RobotApp`.
-3. Home Assistant answers the robot's OTA request with "no update" and a directory that points to itself, accepts its TLS WebSocket on port 9090, logs it in, receives its status and map, and sends commands the same way the cloud forwards them from the app.
+   ```yaml
+   type: custom:button-card
+   entity: sensor.<robot>_schedules   # the robot's Schedules sensor
+   show_icon: false
+   show_name: false
+   show_state: false
+   triggers_update:
+     - sensor.<robot>_schedules
+     - image.<robot>_map
+   tap_action:
+     action: none
+   custom_fields:
+     x: |
+       [[[ ...content of schedules_card_template.js... ]]]
+   extra_styles: >
+     #container ha-icon{width:auto !important;flex:none !important;display:inline-flex;margin:0 !important}
+   styles:
+     card: [padding: 0, background: none, border: none, box-shadow: none, height: 230px]
+     grid: [grid-template-areas: '"x"', grid-template-columns: 1fr, grid-template-rows: 1fr]
+     custom_fields:
+       x: [pointer-events: auto, text-align: left, height: 100%]
+   ```
 
-While local mode is on, the official Cecotec app cannot reach the robot.
+The card finds the map entity of the same robot by itself; set `variables: {map_entity: image.xxx}` to choose another one. The labels of the card are in Spanish.
 
-Setup:
+A simple map card:
 
-- New robot: **Settings > Devices & services > Add integration > Cecotec Conga 4690 > Local**.
-- Existing cloud entry: open the integration, choose **Reconfigure**, select **Local** and enter the robot IP. Entities and their history are kept. The same screen switches back to the cloud.
-- Deleting a local entry removes the `/etc/hosts` block, so the robot goes back to the Cecotec cloud.
+```yaml
+type: picture-entity
+entity: image.<robot>_map
+show_state: false
+show_name: false
+```
 
-The local protocol, the map decoder and the map renderer are based on [Clean Assistant](https://github.com/miguelsg29/clean-assistant) (MIT License, see `custom_components/cecotec_conga/local/LICENSE.clean-assistant`). The research in [conga-4690-homeassistant](https://github.com/jooooov/conga-4690-homeassistant) documents the same flow on a rooted 4690.
+## Emptying point
 
-### Schedules, rooms and options in local mode
+The 4690 has no dust bin sensor, so Home Assistant counts the m² cleaned since the last time you pressed **Dust bin emptied** and marks the bin as full at the threshold (300 m² by default).
 
-- Schedules are kept in Home Assistant (the `Schedules` sensor shows them) and copied into the robot, which runs them on its own. They keep working when Home Assistant is down. On first use, the schedules already saved in the robot (for example from the Cecotec app) are imported.
-- Services: `cecotec_conga.set_schedules` (replace all plans), `cecotec_conga.clean_rooms` (clean rooms now) and `cecotec_conga.set_cleaning_options` (clean twice, turbo on carpets, do-not-disturb hours).
-- `examples/schedules_card_template.js` is a button-card template with an editor for a tablet dashboard: schedules, clean now and options, and a map tab (pinch to zoom, drag to pan).
+If you set an emptying point, when the bin is full and the robot finishes cleaning it goes to that point instead of docking and waits there. Press **Dust bin emptied** (on the dashboard or by voice) and it goes back to the base.
 
-### Map, walls, zones and rooms in local mode
+- The robot's "go to point" command is refused while it is charging, so when you send it from the base it first starts and then gets the point (you will see it turn on itself for a few seconds).
+- On arrival the robot cleans a square of about 1.5 × 1.5 m and then turns home; that turn is cancelled, so it waits. The target is shifted so the square ends on your point. If it stops a bit off, adjust `square_half` (x) and `offset_y` (y) with `cecotec_conga.set_empty_point`.
+- `only_when`: the automatic trip only happens while all the given entities are on, for example someone at home and your notification hours:
 
-- Virtual walls, no-go zones and no-mop zones are stored in the robot, so it respects them when Home Assistant is down. The robot only keeps out of areas, so a wall is sent as a 10 cm no-go strip along the line.
-- The robot answers OK to every change but drops one sent a few seconds after the previous, so each list is checked against the map and sent again if needed. Home Assistant also keeps a copy and restores it when the robot reconnects without it.
-- Services: `cecotec_conga.set_zones` (replace all walls and zones), `update_room` (name, floor type), `merge_rooms`, `split_room` (optionally naming the new room), `delete_room` (its floor joins a neighbouring room; the image entity lists each room's `neighbors`), `delete_map` and `start_mapping` (the new map is saved when the robot finishes and replaces the old one).
-- Emptying point: mark it in the map tab (or `cecotec_conga.set_empty_point`). When the dust bin counter is full and the robot finishes cleaning, it goes there instead of the base and waits; pressing **Dust bin emptied** sends it home. `go_to_point` / `go_to_empty_point` send it there now. The firmware's `set_navigation` command (keys `mapid`, `ctrl_value`, `point_x`, `point_y`) is refused while charging, so the robot first leaves the base; on arrival it cleans a square around the target and then heads home, which is cancelled so it waits. The target is offset so the square ends on the point (`square_half` and `offset_y`, measured 0.75 m and 0.25 m on a 4690). `only_when` limits the automatic trip to times when the given entities are on (for example someone home and notice hours); while waiting, the robot goes home after 3 hours or at 20 % battery.
-- The map image entity exposes `calibration_points`, `width`, `height`, `rooms` and `zones` so a dashboard can turn taps into robot coordinates.
+  ```yaml
+  action: cecotec_conga.set_empty_point
+  data:
+    only_when:
+      - binary_sensor.someone_home
+      - schedule.notification_hours
+  ```
 
-## Robot Maintenance Tools
+- To protect the battery, while waiting the robot goes back to the base after 3 hours or when the battery drops to 20 %.
 
-The `tools` folder includes optional SSH utilities for the robot. They do not contain a fixed IP address; if you leave the password empty they try the known factory default passwords listed below. They are not required for the Home Assistant integration to work.
+## Uninstalling
 
-### Cloud Watchdog
+Delete the integration from **Settings > Devices & services**. Home Assistant removes its block from the robot's `/etc/hosts` and restarts the robot's program, so the robot connects to the Cecotec cloud again and the official app works again.
 
-Some Conga robots keep the local Linux system running but lose the cloud connection used by the official app and this integration. The watchdog is a small script installed on the robot that checks that cloud connection every minute. After 3 failed checks in a row it restarts the robot's main program (`RobotApp`); if `RobotApp` does not come back within 60 seconds, it reboots the robot.
+If Home Assistant cannot reach the robot at that moment, restore it by hand over SSH:
 
-Safety limits:
+```sh
+cp /mnt/UDISK/conga_hosts.original /etc/hosts
+killall RobotApp
+```
 
-- It only acts when the robot is docked or idle. While cleaning, returning to base, stuck or in error it leaves the robot alone.
+## Robot maintenance tools
+
+The `tools` folder has optional SSH utilities for the robot. They are not needed by the integration.
+
+### Connection watchdog
+
+Some robots keep running but lose their server connection (now the connection to Home Assistant). The watchdog is a small script installed on the robot that checks that connection every minute. After 3 failed checks in a row it restarts the robot's main program (`RobotApp`), and if it does not come back within 60 seconds it reboots the robot.
+
+- It only acts when the robot is docked or idle, never while cleaning or returning.
 - At most 3 recoveries per hour.
-- Its log is kept in `/mnt/UDISK/log/conga_cloud_watchdog.log`, so it survives reboots.
+- Its log is kept in `/mnt/UDISK/log/conga_cloud_watchdog.log`.
 
-### Windows Step By Step
+Windows: run `tools/install_watchdog_windows.bat` and enter the robot's IP (`remove_watchdog_windows.bat` removes it).
 
-1. Find your robot IP address in your router device list. It will usually look like `192.168.1.xxx`.
-2. Download this repository and unzip it.
-3. Open the `tools` folder.
-4. Double-click `install_watchdog_windows.bat`.
-5. Enter the robot IP address when asked.
-6. Wait until the script says `Watchdog installed.` and `Watchdog running`.
-
-The Windows launcher uses Python if it is already installed, installs the `paramiko` version the robot needs, and logs in as `root` with the factory default password of the 4690 family. If you changed the robot password, edit `SSH_PASSWORD` at the top of the `.bat` file.
-
-To remove the watchdog later, double-click `remove_watchdog_windows.bat` and enter the same IP.
-
-### Command Line
-
-Install the watchdog:
+Command line:
 
 ```bash
 python tools/install_watchdog.py --host 192.168.1.75
-```
-
-Remove the watchdog:
-
-```bash
 python tools/remove_watchdog.py --host 192.168.1.75
 ```
 
-### Known SSH Passwords
-
-These are known default passwords used by Conga/3irobotix robots. Your robot must already have SSH enabled.
+### Known SSH passwords
 
 | Models | User | Password |
 | --- | --- | --- |
 | Conga 3090 | `root` | `3irobotics` |
 | Conga 3x90, 4090, 4690, 5490 family | `root` | `@3I#sc$RD%xm^2S&` |
 
-Source for the documented defaults: <https://congatudo.cloud/installation/robot-setup/>
+Source: <https://congatudo.cloud/installation/robot-setup/>. If neither works, the robot may have a custom password or SSH disabled, or the IP may belong to another device.
 
-If neither password works, the robot may have a custom password, SSH may not be enabled, or the IP address may belong to a different device.
+## Troubleshooting
 
-## Notes
+- **The robot does not connect after setup.** Check that nothing else uses ports 8001, 8002, 8006 and 9090 on the Home Assistant host, that the "IP address of this Home Assistant" is reachable from the robot, and that Home Assistant's IP has not changed (reconfigure if it did).
+- **`ssh_error` during setup.** Wrong IP or password, or SSH disabled on the robot.
+- **A wall or zone disappeared.** Home Assistant restores its saved copy when the robot reconnects; if you deleted it from the card, draw it again.
+- **Debug logs.** Add to `configuration.yaml`:
 
-- The cloud only reports the current cleaning session. "Total cleaned area" and "Total clean time" are accumulated and stored by Home Assistant, starting from the moment you install v1.0.4.
-- Room cleaning buttons are intentionally not exposed in this release because the cloud API behavior is not reliable enough yet.
-- Map rendering is only available in local mode.
-- This integration has been tested with a Cecotec Conga 4690.
+  ```yaml
+  logger:
+    logs:
+      custom_components.cecotec_conga: debug
+  ```
 
-## Support
+  The logs contain the commands exchanged with the robot. There are no passwords or Cecotec credentials in them.
 
-This project is developed and maintained in personal time. If it helps you, you can support future development here:
+## Upgrading from 2.x (cloud mode)
 
-[Support the project](https://www.paypal.com/donate/?business=U4AJUCKZXT5PE&no_recurring=0&currency_code=EUR)
+Version 3.0.0 removed the Cecotec cloud mode: no Cecotec account, login or cloud polling any more.
 
-Contributions help cover development tools, testing resources and maintenance costs.
+- Entries already in local mode keep working.
+- An entry that used the cloud shows a repair issue. Open the integration, choose **⋮ > Reconfigure** and enter the robot's IP to move it to local mode; entities and their history are kept.
+- The `create_room_plan` service was removed; use `set_schedules` (or the dashboard card) instead.
 
-## License
+## Credits and license
+
+The local protocol, the map decoder and the map renderer are based on [Clean Assistant](https://github.com/miguelsg29/clean-assistant) (MIT License, see `custom_components/cecotec_conga/local/LICENSE.clean-assistant`). The research in [conga-4690-homeassistant](https://github.com/jooooov/conga-4690-homeassistant) documents the same flow on a rooted 4690.
+
+This project is developed in personal time. If it helps you, you can [support it here](https://www.paypal.com/donate/?business=U4AJUCKZXT5PE&no_recurring=0&currency_code=EUR).
 
 MIT License. See `LICENSE.md`.
