@@ -13,16 +13,8 @@ from .const import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-SCAN_INTERVAL = timedelta(seconds=5)
 RUNNING_MODES = {"sweep"}
 ACTIVE_MODES = {"sweep", "pause", "backcharge"}
-
-ROOM_LABELS = {
-    "Cocina": {"es": "Cocina", "en": "Kitchen"},
-    "Comedor": {"es": "Comedor", "en": "Dining room"},
-    "Pasillo": {"es": "Pasillo", "en": "Hallway"},
-    "Salón": {"es": "Salón", "en": "Living room"},
-}
 
 async def async_setup_entry(hass, config_entry, async_add_entities):
     """Set up the Cecotec Conga sensor from a config entry."""
@@ -42,6 +34,10 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
 
 
 class CongaEntity(Entity):
+    """Base of the robot entities: refreshed by the shared coordinator, never polled."""
+
+    _attr_should_poll = False
+
     def __init__(
         self,
         conga_data: dict,
@@ -75,8 +71,19 @@ class CongaEntity(Entity):
         """Unavailable while the robot is not reporting live status."""
         return self._conga_client.is_available()
 
+    @property
+    def should_poll(self) -> bool:
+        return False
+
     async def async_added_to_hass(self) -> None:
         self._enabled = True
+        coordinator = self._conga_data.get("coordinator")
+        if coordinator is not None:
+            self.async_on_remove(coordinator.async_add_listener(self._async_coordinator_updated))
+
+    def _async_coordinator_updated(self) -> None:
+        # update() only reads the state held in memory; it runs in the executor.
+        self.async_schedule_update_ha_state(True)
 
     async def async_will_remove_from_hass(self) -> None:
         self._enabled = False
@@ -104,10 +111,6 @@ class CongaVacuumStartButton(ButtonEntity, CongaEntity):
         self._available = True
         CongaEntity.__init__(self, conga_data, device_name, sn)
         ButtonEntity.__init__(self)
-
-    @property
-    def should_poll(self) -> bool:
-        return True
 
     @property
     def name(self):
@@ -141,61 +144,6 @@ class CongaVacuumStartButton(ButtonEntity, CongaEntity):
         await self._hass.async_add_executor_job(self._conga_client.start, self._sn)
 
 
-class CongaVacuumRoomButton(ButtonEntity, CongaEntity):
-    def __init__(
-        self,
-        hass: HomeAssistant,
-        conga_data: dict,
-        room_name: str,
-        sn: str,
-        device_name: str,
-        lang: str,
-    ):
-        self._hass = hass
-        self._conga_data = conga_data
-        self._conga_client = conga_data["controller"]
-        self._room_name = room_name
-        self._device_name = device_name
-        room_label = ROOM_LABELS.get(room_name, {}).get(lang, room_name)
-        self._name = _format_name(
-            self._device_name,
-            f"Limpiar {room_label}" if lang == "es" else f"Clean {room_label}",
-        )
-        self._sn = sn
-        self._unique_id = f"{sn}_room_{room_name}"
-        self._available = True
-        CongaEntity.__init__(self, conga_data, device_name, sn)
-        ButtonEntity.__init__(self)
-
-    @property
-    def should_poll(self) -> bool:
-        return True
-
-    @property
-    def name(self):
-        return self._name
-
-    @property
-    def unique_id(self) -> str:
-        return self._unique_id
-
-    @property
-    def available(self) -> bool:
-        return self._available and self._conga_client.is_available()
-
-    def update(self) -> None:
-        self._available = _is_robot_available_to_start(self._conga_client, self._sn)
-
-    async def async_press(self) -> None:
-        status = await self._hass.async_add_executor_job(self._conga_client.update_shadows, self._sn)
-        if status.get("mode") in RUNNING_MODES:
-            _LOGGER.info("Ignoring room clean because %s is already cleaning", self._device_name)
-            return
-        await self._hass.async_add_executor_job(
-            self._conga_client.start_room, self._sn, self._room_name
-        )
-
-
 class CongaVacuumStopButton(ButtonEntity, CongaEntity):
     def __init__(self, hass: HomeAssistant, conga_data: dict, sn: str, device_name: str, lang: str):
         self._hass = hass
@@ -208,10 +156,6 @@ class CongaVacuumStopButton(ButtonEntity, CongaEntity):
         self._available = False
         CongaEntity.__init__(self, conga_data, device_name, sn)
         ButtonEntity.__init__(self)
-
-    @property
-    def should_poll(self) -> bool:
-        return True
 
     @property
     def name(self):
@@ -244,10 +188,6 @@ class CongaVacuumHomeButton(ButtonEntity, CongaEntity):
         self._available = True
         CongaEntity.__init__(self, conga_data, device_name, sn)
         ButtonEntity.__init__(self)
-
-    @property
-    def should_poll(self) -> bool:
-        return True
 
     @property
     def name(self):

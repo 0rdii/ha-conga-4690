@@ -1,12 +1,10 @@
 from datetime import timedelta
 import logging
-from homeassistant.util import Throttle
 from homeassistant.core import HomeAssistant
 from homeassistant.components.binary_sensor import BinarySensorEntity, BinarySensorDeviceClass
 from .button import CongaEntity
 from .const import DOMAIN
 
-MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=60)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,7 +78,6 @@ class CongaVacuumBinarySensor(BinarySensorEntity, CongaEntity):
         # Connectivity must stay readable precisely when the robot is offline.
         return True
 
-    @Throttle(MIN_TIME_BETWEEN_UPDATES)
     def update(self):
         """Get the next bus information."""
         try:

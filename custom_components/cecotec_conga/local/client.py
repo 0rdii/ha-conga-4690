@@ -54,7 +54,7 @@ MAP_VIEW = {"rot": 0, "flip": 1}
 
 class CongaLocal(Conga):
     def __init__(self, server: LocalCloudServer, name: str = "Conga", sn: str | None = None) -> None:
-        super().__init__("", "")
+        super().__init__()
         self._server = server
         self._name = name
         # Keep the serial the entities were created with (also when an entry
@@ -83,6 +83,7 @@ class CongaLocal(Conga):
         self._mapping_replace = 0
         self._last_save_sent = 0.0
         # Going to a point and staying there (the robot heads home on arrival).
+        self.on_status_update: Callable[[], None] | None = None
         self.empty_point: list[float] | None = None
         self.bin_full: Callable[[], bool] = lambda: False
         # Extra conditions for the automatic trip (someone home, notice hours...).
@@ -126,9 +127,6 @@ class CongaLocal(Conga):
         return self._device()
 
     # -------------------------------------------------------- transport
-    def _ensure_logged_in(self) -> None:
-        return
-
     def _transmit(self, content: dict[str, Any]) -> dict[str, Any]:
         data = content.get("data") or {}
         if not self._server.send(data):
@@ -149,6 +147,8 @@ class CongaLocal(Conga):
             self._last_live_status = time.time()
             self._shadow = self._normalize_status(merged, self._device())
             self._last_shadow_update = time.time()
+        if self.on_status_update is not None:
+            self.on_status_update()
 
     def update_shadows(self, sn: str) -> dict[str, Any]:
         now = time.time()
@@ -606,12 +606,6 @@ class CongaLocal(Conga):
             self.update_rooms({room_id: {"name": name}})
         except CongaError as exc:
             _LOGGER.debug("Could not name the new room: %s", exc)
-
-    def go_to_point(self, x: float, y: float, as_text: bool = False, ctrl_value: int = 1) -> None:
-        """Send the robot to a point of the map (set_navigation)."""
-        px: Any = f"{float(x):.3f}" if as_text else round(float(x), 3)
-        py: Any = f"{float(y):.3f}" if as_text else round(float(y), 3)
-        self._send({"control": "set_navigation", "mapid": self.map_id(), "ctrl_value": int(ctrl_value), "point_x": px, "point_y": py})
 
     # ------------------------------------------------- going to a point
     def go_to_point(self, x: float, y: float) -> None:

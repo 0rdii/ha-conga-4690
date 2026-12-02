@@ -10,7 +10,6 @@ from homeassistant.components.vacuum import (
 from homeassistant.const import (
     STATE_OFF,
 )
-from homeassistant.util import Throttle
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 
@@ -62,8 +61,6 @@ FAN_SPEEDS = [FAN_SPEED_0, FAN_SPEED_1, FAN_SPEED_2, FAN_SPEED_3]
 WATER_LEVELS = [WATER_LEVEL_0, WATER_LEVEL_1, WATER_LEVEL_2, WATER_LEVEL_3]
 WATER_LEVELS_ES = ["Apagado", "Bajo", "Medio", "Alto"]
 
-SCAN_INTERVAL = timedelta(seconds=5)
-MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=5)
 SIGNAL_FAN_SPEED = f"{DOMAIN}_fan_speed"
 SIGNAL_WATER_LEVEL = f"{DOMAIN}_water_level"
 SHARED_STATE = "shared_state"
@@ -316,7 +313,6 @@ class CongaVacuum(StateVacuumEntity, CongaEntity):
         else:
             _LOGGER.error(f"Unknown command {command}")
 
-    @Throttle(MIN_TIME_BETWEEN_UPDATES)
     def update(self):
         """Get the next bus information."""
         try:

@@ -1,6 +1,5 @@
 from datetime import timedelta
 import logging
-from homeassistant.util import Throttle
 from homeassistant.core import HomeAssistant
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import (
@@ -11,8 +10,6 @@ from homeassistant.const import (
 from .button import CongaEntity
 from .const import DOMAIN
 
-SCAN_INTERVAL = timedelta(seconds=5)
-MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=5)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -190,7 +187,6 @@ class CongaVacuumPlanButton(SensorEntity, CongaEntity):
             return True
         return self._conga_client.is_available()
 
-    @Throttle(MIN_TIME_BETWEEN_UPDATES)
     def update(self):
         """Get the next bus information."""
         try:
@@ -203,7 +199,7 @@ class CongaVacuumPlanButton(SensorEntity, CongaEntity):
             if self._attribute_id == "statusLabel":
                 self._state = _status_label(state_all.get("mode"), self._lang)
             elif self._attribute_id == "cleaningRoomId":
-                self._state = _room_label(state_all.get("cleaningRoomId"), self._lang)
+                self._state = _room_label(state_all.get("cleaningRoomId"), self._lang, self._conga_client.room_names())
             elif self._attribute_id == "allArea" and self._dustbin_meter is not None:
                 self._state = self._dustbin_meter.total_area(self._sn)
             elif self._attribute_id == "allTime" and self._dustbin_meter is not None:
@@ -242,20 +238,15 @@ def _status_label(mode: str | None, lang: str) -> str:
     return labels.get(mode or "unknown", labels["unknown"])[lang]
 
 
-def _room_label(room_id, lang: str) -> str:
-    rooms = {
-        10: {"es": "Cocina", "en": "Kitchen"},
-        11: {"es": "Comedor", "en": "Dining room"},
-        12: {"es": "Pasillo", "en": "Hallway"},
-        13: {"es": "Salón", "en": "Living room"},
-    }
+def _room_label(room_id, lang: str, names: dict[int, str]) -> str:
+    """Name of the room being cleaned, as the robot's map calls it."""
     try:
         room_id = int(room_id)
     except (TypeError, ValueError):
         room_id = 0
     if room_id == 0:
         return "Ninguna" if lang == "es" else "None"
-    return rooms.get(room_id, {"es": f"Habitación {room_id}", "en": f"Room {room_id}"})[lang]
+    return names.get(room_id) or (f"Habitación {room_id}" if lang == "es" else f"Room {room_id}")
 
 
 def _dustbin_status(is_full: bool, lang: str) -> str:

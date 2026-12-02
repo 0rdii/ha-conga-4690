@@ -6,71 +6,29 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.network import async_get_source_ip
 
-from .conga import Conga
 from .const import (
     CONF_DEVICES,
     CONF_HOST,
     CONF_IDENTITY,
     CONF_MODE,
-    CONF_PASSWORD,
     CONF_SERVER_IP,
     CONF_SSH_PASSWORD,
-    CONF_USERNAME,
     DOMAIN,
-    MODE_CLOUD,
     MODE_LOCAL,
-    STEP_LOCAL,
-    STEP_LOGIN,
 )
 
 _LOGGER = logging.getLogger(__name__)
+# Keys of the removed cloud mode, dropped when an old entry is reconfigured.
+_CLOUD_KEYS = ("username", "password")
 
 
 class CecotecCongaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Cecotec Conga config flow."""
+    """Cecotec Conga config flow (local: Home Assistant replaces the Cecotec cloud)."""
 
     VERSION = 1
 
     async def async_step_user(self, user_input=None):
-        """Choose between the Cecotec cloud and local mode."""
-        return self.async_show_menu(step_id="user", menu_options=[STEP_LOGIN, STEP_LOCAL])
-
-    async def async_step_login(self, user_input=None):
-        """Cloud mode: the Cecotec account of the official app."""
-        errors = {}
-
-        if user_input is not None:
-            try:
-                c = Conga(user_input[CONF_USERNAME], user_input[CONF_PASSWORD])
-                try:
-                    vacuums = await self.hass.async_add_executor_job(c.list_vacuums)
-                finally:
-                    c.close()
-
-                return self.async_create_entry(
-                    title="Cecotec Conga",
-                    data={
-                        CONF_MODE: MODE_CLOUD,
-                        CONF_USERNAME: user_input[CONF_USERNAME],
-                        CONF_PASSWORD: user_input[CONF_PASSWORD],
-                        CONF_DEVICES: vacuums,
-                    },
-                )
-
-            except Exception as exc:
-                _LOGGER.exception("Unable to configure Conga 4690: %s", exc)
-                errors["base"] = "auth_error"
-
-        return self.async_show_form(
-            step_id=STEP_LOGIN,
-            data_schema=vol.Schema(
-                {
-                    vol.Required(CONF_USERNAME): str,
-                    vol.Required(CONF_PASSWORD): str,
-                }
-            ),
-            errors=errors,
-        )
+        return await self.async_step_local(user_input)
 
     async def async_step_local(self, user_input=None):
         """Local mode: Home Assistant replaces the Cecotec cloud (robot reached by SSH)."""
@@ -85,7 +43,7 @@ class CecotecCongaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
                 device = {"robot_id": identity.get("did"), "sn": sn, "note_name": "Conga", "raw": {}}
                 return self.async_create_entry(
-                    title="Cecotec Conga (local)",
+                    title="Cecotec Conga",
                     data={
                         CONF_MODE: MODE_LOCAL,
                         CONF_HOST: user_input[CONF_HOST],
@@ -97,59 +55,45 @@ class CecotecCongaConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
 
         return self.async_show_form(
-            step_id=STEP_LOCAL,
+            step_id="local",
             data_schema=await self._local_schema(user_input),
             errors=errors,
         )
 
     async def async_step_reconfigure(self, user_input=None):
-        """Move an existing entry between cloud and local mode, keeping its entities."""
+        """Change the robot's address or Home Assistant's IP, keeping the entities.
+
+        Also how an entry from the removed cloud mode moves to local mode.
+        """
         entry = self._get_reconfigure_entry()
         errors = {}
         if user_input is not None:
-            if user_input[CONF_MODE] == MODE_CLOUD:
-                if entry.data.get(CONF_MODE) == MODE_LOCAL:
-                    from .local import async_restore_cloud
-
-                    await async_restore_cloud(self.hass, entry)
-                if not entry.data.get(CONF_USERNAME):
-                    errors["base"] = "cloud_credentials_missing"
-                else:
-                    return self.async_update_reload_and_abort(
-                        entry, data={**entry.data, CONF_MODE: MODE_CLOUD}
-                    )
+            identity, error = await self._async_validate_local(user_input)
+            known_sn = str((entry.data.get(CONF_DEVICES) or [{}])[0].get("sn") or "")
+            if not error and known_sn and identity.get("sn") and str(identity["sn"]) != known_sn:
+                # Another robot answered at that IP: never redirect the wrong one.
+                _LOGGER.warning("Robot at %s has serial %s, expected %s", user_input[CONF_HOST], identity["sn"], known_sn)
+                error = "wrong_robot"
+            if error:
+                errors["base"] = error
             else:
-                identity, error = await self._async_validate_local(user_input)
-                known_sn = str((entry.data.get(CONF_DEVICES) or [{}])[0].get("sn") or "")
-                if not error and known_sn and identity.get("sn") and str(identity["sn"]) != known_sn:
-                    # Another robot answered at that IP: never redirect the wrong one.
-                    _LOGGER.warning("Robot at %s has serial %s, expected %s", user_input[CONF_HOST], identity["sn"], known_sn)
-                    error = "wrong_robot"
-                if error:
-                    errors["base"] = error
-                else:
-                    return self.async_update_reload_and_abort(
-                        entry,
-                        data={
-                            **entry.data,
-                            CONF_MODE: MODE_LOCAL,
-                            CONF_HOST: user_input[CONF_HOST],
-                            CONF_SSH_PASSWORD: user_input.get(CONF_SSH_PASSWORD, ""),
-                            CONF_SERVER_IP: user_input[CONF_SERVER_IP],
-                            CONF_IDENTITY: identity,
-                        },
-                    )
+                data = {k: v for k, v in entry.data.items() if k not in _CLOUD_KEYS}
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data={
+                        **data,
+                        CONF_MODE: MODE_LOCAL,
+                        CONF_HOST: user_input[CONF_HOST],
+                        CONF_SSH_PASSWORD: user_input.get(CONF_SSH_PASSWORD, ""),
+                        CONF_SERVER_IP: user_input[CONF_SERVER_IP],
+                        CONF_IDENTITY: identity,
+                    },
+                )
 
         defaults = {**entry.data, **(user_input or {})}
-        schema = vol.Schema(
-            {
-                vol.Required(CONF_MODE, default=defaults.get(CONF_MODE, MODE_CLOUD)): vol.In(
-                    {MODE_CLOUD: "Cecotec cloud", MODE_LOCAL: "Local (Home Assistant)"}
-                ),
-                **(await self._local_schema(defaults)).schema,
-            }
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=await self._local_schema(defaults), errors=errors
         )
-        return self.async_show_form(step_id="reconfigure", data_schema=schema, errors=errors)
 
     async def _local_schema(self, defaults=None):
         defaults = defaults or {}

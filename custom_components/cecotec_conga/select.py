@@ -6,12 +6,10 @@ import logging
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
-from homeassistant.util import Throttle
 
 from .button import CongaEntity
 from .const import DOMAIN
 
-MIN_TIME_BETWEEN_UPDATES = timedelta(seconds=60)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -136,7 +134,6 @@ class CongaFanSpeedSelect(SelectEntity, CongaEntity):
         async_dispatcher_send(self.hass, SIGNAL_FAN_SPEED, self._sn, level)
         self.async_write_ha_state()
 
-    @Throttle(MIN_TIME_BETWEEN_UPDATES)
     def update(self):
         """Refresh fan speed from the last known vacuum status."""
         try:
@@ -243,7 +240,6 @@ class CongaWaterLevelSelect(SelectEntity, CongaEntity):
         async_dispatcher_send(self.hass, SIGNAL_WATER_LEVEL, self._sn, level)
         self.async_write_ha_state()
 
-    @Throttle(MIN_TIME_BETWEEN_UPDATES)
     def update(self):
         """Refresh water level from the last known vacuum status."""
         try:

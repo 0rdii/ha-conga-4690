@@ -1,53 +1,40 @@
 {
     "config": {
-        "flow_title": "Conga 4690 Login",
+        "flow_title": "Cecotec Conga 4690",
         "step": {
-            "user": {
-                "title": "Cecotec Conga 4690",
-                "description": "How should Home Assistant talk to the robot?",
-                "menu_options": {
-                    "login": "Cecotec cloud (account of the official app)",
-                    "local": "Local, without the Cecotec cloud (robot with SSH)"
-                }
-            },
-            "login": {
-                "title": "Conga 4690 Login",
-                "description": "Use the same credentials you use with the Conga 4690 mobile app.",
-                "data": {
-                    "username": "Username",
-                    "password": "Password"
-                }
-            },
             "local": {
-                "title": "Local mode",
-                "description": "Home Assistant replaces the Cecotec cloud. The robot needs SSH enabled (the same access the cloud watchdog uses). Its /etc/hosts is changed so it connects to this Home Assistant; the official app stops working while local mode is on. Deleting the integration restores the cloud.",
+                "title": "Cecotec Conga 4690 (local)",
+                "description": "Home Assistant replaces the Cecotec cloud: the robot talks only to this Home Assistant, over your network. The robot needs SSH (root access). Its /etc/hosts is changed so the Cecotec servers point to this Home Assistant, and the official app stops working while the integration is installed. Deleting the integration gives the robot back to the Cecotec cloud.",
                 "data": {
                     "host": "Robot IP address",
-                    "ssh_password": "Robot SSH password (empty = factory default)",
+                    "ssh_password": "Robot SSH password (empty = try the factory defaults)",
                     "server_ip": "IP address of this Home Assistant"
                 }
             },
             "reconfigure": {
-                "title": "Connection mode",
-                "description": "Switch between the Cecotec cloud and local mode. Entities and their history are kept.",
+                "title": "Robot connection",
+                "description": "Change the robot's IP, the SSH password or this Home Assistant's IP. Entities and their history are kept. Entries from the old cloud mode move to local mode here.",
                 "data": {
-                    "mode": "Mode",
                     "host": "Robot IP address",
-                    "ssh_password": "Robot SSH password (empty = factory default)",
+                    "ssh_password": "Robot SSH password (empty = try the factory defaults)",
                     "server_ip": "IP address of this Home Assistant"
                 }
             }
         },
         "error": {
-            "auth_error": "Unable to log in or list robots.",
             "ssh_error": "Could not connect to the robot over SSH. Check the IP and the password.",
             "no_identity": "The robot did not return its identifiers (device_config.ini).",
-            "cloud_credentials_missing": "This entry has no Cecotec account saved; add the integration again in cloud mode.",
             "wrong_robot": "A different robot answered at that IP (serial number does not match this entry)."
         },
         "abort": {
             "already_configured": "This robot is already configured.",
-            "reconfigure_successful": "Mode changed."
+            "reconfigure_successful": "Settings updated."
+        }
+    },
+    "issues": {
+        "cloud_removed": {
+            "title": "Cecotec Conga: cloud mode was removed",
+            "description": "The entry \"{title}\" used the Cecotec cloud, which this integration no longer supports (version 3.0.0). Open Settings > Devices & services > Cecotec Conga, choose ⋮ > Reconfigure on that entry and enter the robot's IP to switch it to local mode; entities and their history are kept."
         }
     },
     "entity": {

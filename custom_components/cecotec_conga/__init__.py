@@ -2,149 +2,77 @@ import logging
 
 import voluptuous as vol
 
-from .conga import Conga, CongaError
-from .const import (
-    CONF_DEVICES,
-    CONF_MODE,
-    CONF_USERNAME,
-    CONF_PASSWORD,
-    DOMAIN,
-    MODE_LOCAL,
-)
+from .const import CONF_DEVICES, CONF_MODE, DOMAIN, MODE_LOCAL
+from .coordinator import CongaCoordinator
 from .dustbin import DustBinMeter
 
 from homeassistant.core import callback
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryError
 import homeassistant.helpers.config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = ["vacuum", "select", "button", "sensor", "binary_sensor", "number"]
-
-SERVICE_CREATE_ROOM_PLAN = "create_room_plan"
-
-ATTR_ENABLED = "enabled"
-ATTR_FAN_SPEED = "fan_speed"
-ATTR_NAME = "name"
-ATTR_ROOM = "room"
-ATTR_SN = "sn"
-ATTR_TIME = "time"
-ATTR_TWICE_CLEAN = "twice_clean"
-ATTR_WATER_LEVEL = "water_level"
-ATTR_WEEKDAYS = "weekdays"
-
-CREATE_ROOM_PLAN_SCHEMA = vol.Schema(
-    {
-        vol.Required(ATTR_ROOM): cv.string,
-        vol.Required(ATTR_TIME): cv.string,
-        vol.Optional(ATTR_NAME, default=""): cv.string,
-        vol.Optional(ATTR_WEEKDAYS, default=127): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=127)
-        ),
-        vol.Optional(ATTR_ENABLED, default=True): cv.boolean,
-        vol.Optional(ATTR_FAN_SPEED, default=3): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=3)
-        ),
-        vol.Optional(ATTR_WATER_LEVEL, default=10): vol.All(
-            vol.Coerce(int), vol.Range(min=0, max=10)
-        ),
-        vol.Optional(ATTR_TWICE_CLEAN, default=False): cv.boolean,
-        vol.Optional(ATTR_SN): cv.string,
-    }
-)
+PLATFORMS = ["vacuum", "select", "button", "sensor", "binary_sensor", "number", "image"]
 
 
 async def async_setup_entry(hass, entry):
-    """Set up Cecotec Conga sensors based on a config entry."""
-    _LOGGER.info("Setting up Cecotec Conga integration")
+    """Set up a Cecotec Conga robot that talks to Home Assistant instead of the cloud."""
     hass.data.setdefault(DOMAIN, {})
 
-    is_local = entry.data.get(CONF_MODE) == MODE_LOCAL
-    platforms = PLATFORMS + (["image"] if is_local else [])
+    if entry.data.get(CONF_MODE) != MODE_LOCAL:
+        # Cloud mode was removed in 3.0.0: the entry has to be reconfigured.
+        ir.async_create_issue(
+            hass,
+            DOMAIN,
+            f"cloud_removed_{entry.entry_id}",
+            is_fixable=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key="cloud_removed",
+            translation_placeholders={"title": entry.title},
+        )
+        raise ConfigEntryError(
+            "Cloud mode was removed in version 3.0.0. Reconfigure this entry (⋮ > Reconfigure) to use local mode."
+        )
+    ir.async_delete_issue(hass, DOMAIN, f"cloud_removed_{entry.entry_id}")
 
-    if is_local:
-        # Local mode: Home Assistant replaces the Cecotec cloud; the robot
-        # connects here by itself, so setup never waits for it.
-        from .local import async_create_local_client, async_start_schedules
+    # The robot connects here by itself, so setup never waits for it.
+    from .local import async_create_local_client, async_start_schedules
 
-        conga_client = await async_create_local_client(hass, entry)
-        devices = entry.data.get(CONF_DEVICES) or conga_client.list_vacuums()
-        plans = conga_client.list_plans()
-        schedules = await async_start_schedules(hass, entry, conga_client)
-    else:
-        schedules = None
-        conga_client = Conga(entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD])
-        devices = entry.data["devices"]
-        try:
-            if not devices:
-                devices = await hass.async_add_executor_job(conga_client.list_vacuums)
-            if devices:
-                await hass.async_add_executor_job(conga_client.update_shadows, devices[0]["sn"])
-            plans = await hass.async_add_executor_job(conga_client.list_plans)
-        except CongaError as exc:
-            # The cloud is down or slow: let Home Assistant retry the setup later
-            # instead of leaving the integration failed until a manual reload.
-            await hass.async_add_executor_job(conga_client.close)
-            raise ConfigEntryNotReady(f"Cecotec cloud not reachable: {exc}") from exc
+    conga_client = await async_create_local_client(hass, entry)
+    devices = entry.data.get(CONF_DEVICES) or conga_client.list_vacuums()
+    plans = conga_client.list_plans()
+    schedules = await async_start_schedules(hass, entry, conga_client)
 
     await _async_migrate_unique_ids(hass, entry, devices)
     dustbin_meter = await DustBinMeter.async_create(hass, entry.entry_id)
 
-    if schedules is not None:
-        sn0 = devices[0]["sn"] if devices else None
-        conga_client.bin_full = lambda: bool(sn0) and dustbin_meter.is_full_recommended(sn0)
-        conga_client.empty_point = schedules.empty_point
-        conga_client.trip_allowed = schedules.trip_allowed
-        conga_client.spot_half = schedules.spot_half
-        conga_client.spot_dy = schedules.spot_dy
+    sn0 = devices[0]["sn"] if devices else None
+    conga_client.bin_full = lambda: bool(sn0) and dustbin_meter.is_full_recommended(sn0)
+    conga_client.empty_point = schedules.empty_point
+    conga_client.trip_allowed = schedules.trip_allowed
+    conga_client.spot_half = schedules.spot_half
+    conga_client.spot_dy = schedules.spot_dy
+
+    coordinator = CongaCoordinator(hass, conga_client, sn0)
+    # Every status the robot reports refreshes the entities right away.
+    conga_client.on_status_update = lambda: hass.loop.call_soon_threadsafe(coordinator.async_status_pushed)
 
     hass.data[DOMAIN][entry.entry_id] = {
         "controller": conga_client,
+        "coordinator": coordinator,
         "devices": devices,
         "dustbin_meter": dustbin_meter,
         "plans": plans,
         "schedules": schedules,
-        "lastTimeSync": 0,
-        "lastFirmwareCheck": 0,
-        "latestFirmwareVersion": False,
         "entities": [],
-        "name": "test",
     }
 
-    async def async_create_room_plan(call):
-        conga_data = hass.data[DOMAIN][entry.entry_id]
-        controller = conga_data["controller"]
-        entry_devices = conga_data["devices"]
-        sn = call.data.get(ATTR_SN) or entry_devices[0]["sn"]
-        day_time = _parse_day_time(call.data[ATTR_TIME])
+    _async_register_local_services(hass)
 
-        order_id = await hass.async_add_executor_job(
-            controller.create_room_plan,
-            sn,
-            call.data[ATTR_ROOM],
-            call.data[ATTR_NAME],
-            day_time,
-            call.data[ATTR_WEEKDAYS],
-            call.data[ATTR_ENABLED],
-            call.data[ATTR_FAN_SPEED],
-            call.data[ATTR_WATER_LEVEL],
-            call.data[ATTR_TWICE_CLEAN],
-        )
-        _LOGGER.info("Created Cecotec Conga room plan %s", order_id)
-
-    if not hass.services.has_service(DOMAIN, SERVICE_CREATE_ROOM_PLAN):
-        hass.services.async_register(
-            DOMAIN,
-            SERVICE_CREATE_ROOM_PLAN,
-            async_create_room_plan,
-            schema=CREATE_ROOM_PLAN_SCHEMA,
-        )
-
-    if schedules is not None:
-        _async_register_local_services(hass)
-
-    hass.data[DOMAIN][entry.entry_id]["platforms"] = platforms
-    await hass.config_entries.async_forward_entry_setups(entry, platforms)
+    await coordinator.async_refresh()
+    hass.data[DOMAIN][entry.entry_id]["platforms"] = PLATFORMS
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
@@ -159,8 +87,6 @@ async def async_unload_entry(hass, entry):
         controller = conga_data.get("controller")
         if controller is not None:
             await hass.async_add_executor_job(controller.close)
-        if not hass.data[DOMAIN]:
-            hass.services.async_remove(DOMAIN, SERVICE_CREATE_ROOM_PLAN)
         if not any(d.get("schedules") for d in hass.data[DOMAIN].values()):
             for service in LOCAL_SERVICES:
                 hass.services.async_remove(DOMAIN, service)
@@ -168,7 +94,7 @@ async def async_unload_entry(hass, entry):
 
 
 async def async_remove_entry(hass, entry):
-    """Give the robot back to the Cecotec cloud when a local entry is deleted."""
+    """Give the robot back to the Cecotec cloud when the entry is deleted."""
     if entry.data.get(CONF_MODE) == MODE_LOCAL:
         from .local import async_restore_cloud
 
@@ -200,22 +126,6 @@ async def _async_migrate_unique_ids(hass, entry, devices):
     await er.async_migrate_entries(hass, entry.entry_id, _migrate)
 
 
-def _parse_day_time(value):
-    parts = str(value).split(":")
-    if len(parts) < 2:
-        raise vol.Invalid("time must use HH:MM format")
-
-    try:
-        hour = int(parts[0])
-        minute = int(parts[1])
-    except ValueError as exc:
-        raise vol.Invalid("time must use HH:MM format") from exc
-
-    if not 0 <= hour <= 23 or not 0 <= minute <= 59:
-        raise vol.Invalid("time must use HH:MM format")
-    return hour * 60 + minute
-
-
 # ---------------------------------------------------------------- local mode
 SERVICE_SET_SCHEDULES = "set_schedules"
 SERVICE_CLEAN_ROOMS = "clean_rooms"
@@ -238,6 +148,9 @@ LOCAL_SERVICES = (
     SERVICE_DELETE_ROOM,
     SERVICE_DELETE_MAP,
     SERVICE_START_MAPPING,
+    "go_to_point",
+    "set_empty_point",
+    "go_to_empty_point",
 )
 _POINT = vol.All(vol.ExactSequence([vol.Coerce(float), vol.Coerce(float)]))
 SET_ZONES_SCHEMA = vol.Schema(

@@ -1,53 +1,40 @@
 {
     "config": {
-        "flow_title": "Inici de sessió Conga 4690",
+        "flow_title": "Cecotec Conga 4690",
         "step": {
-            "user": {
-                "title": "Cecotec Conga 4690",
-                "description": "Com ha de parlar Home Assistant amb el robot?",
-                "menu_options": {
-                    "login": "Núvol de Cecotec (compte de l'app oficial)",
-                    "local": "Local, sense el núvol de Cecotec (robot amb SSH)"
-                }
-            },
-            "login": {
-                "title": "Inici de sessió Conga 4690",
-                "description": "Introdueix les credencials de l'app Conga 4690.",
-                "data": {
-                    "username": "Usuari",
-                    "password": "Contrasenya"
-                }
-            },
             "local": {
-                "title": "Mode local",
-                "description": "Home Assistant substitueix el núvol de Cecotec. El robot necessita SSH actiu (el mateix accés que fa servir el watchdog). Es canvia el seu /etc/hosts perquè es connecti a aquest Home Assistant; mentre estigui en mode local l'app oficial deixa de funcionar. En esborrar la integració es torna al núvol.",
+                "title": "Cecotec Conga 4690 (local)",
+                "description": "Home Assistant substitueix el núvol de Cecotec: el robot només parla amb aquest Home Assistant, per la teva xarxa. El robot necessita SSH (accés root). Es canvia el seu /etc/hosts perquè els servidors de Cecotec apuntin a aquest Home Assistant, i l'app oficial deixa de funcionar mentre la integració estigui instal·lada. En esborrar la integració el robot torna al núvol de Cecotec.",
                 "data": {
                     "host": "IP del robot",
-                    "ssh_password": "Contrasenya SSH del robot (buit = la de fàbrica)",
+                    "ssh_password": "Contrasenya SSH del robot (buit = provar les de fàbrica)",
                     "server_ip": "IP d'aquest Home Assistant"
                 }
             },
             "reconfigure": {
-                "title": "Mode de connexió",
-                "description": "Canvia entre el núvol de Cecotec i el mode local. Es conserven les entitats i el seu historial.",
+                "title": "Connexió amb el robot",
+                "description": "Canvia la IP del robot, la contrasenya SSH o la IP d'aquest Home Assistant. Es conserven les entitats i el seu historial. Aquí també passen a mode local les entrades de l'antic mode núvol.",
                 "data": {
-                    "mode": "Mode",
                     "host": "IP del robot",
-                    "ssh_password": "Contrasenya SSH del robot (buit = la de fàbrica)",
+                    "ssh_password": "Contrasenya SSH del robot (buit = provar les de fàbrica)",
                     "server_ip": "IP d'aquest Home Assistant"
                 }
             }
         },
         "error": {
-            "auth_error": "No s'ha pogut iniciar sessió o llistar robots.",
-            "ssh_error": "No s'ha pogut connectar al robot per SSH. Revisa la IP i la contrasenya.",
+            "ssh_error": "No s'ha pogut entrar al robot per SSH. Revisa la IP i la contrasenya.",
             "no_identity": "El robot no ha retornat els seus identificadors (device_config.ini).",
-            "cloud_credentials_missing": "Aquesta entrada no té desat el compte de Cecotec; afegeix la integració de nou en mode núvol.",
             "wrong_robot": "En aquesta IP ha respost un altre robot (el número de sèrie no coincideix amb aquesta entrada)."
         },
         "abort": {
             "already_configured": "Aquest robot ja està configurat.",
-            "reconfigure_successful": "Mode canviat."
+            "reconfigure_successful": "Configuració actualitzada."
+        }
+    },
+    "issues": {
+        "cloud_removed": {
+            "title": "Cecotec Conga: s'ha eliminat el mode núvol",
+            "description": "L'entrada \"{title}\" feia servir el núvol de Cecotec, que aquesta integració ja no admet (versió 3.0.0). Ves a Configuració > Dispositius i serveis > Cecotec Conga, tria ⋮ > Reconfigura en aquesta entrada i escriu la IP del robot per passar-la a mode local; es conserven les entitats i el seu historial."
         }
     },
     "entity": {

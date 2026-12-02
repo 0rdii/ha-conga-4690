@@ -1,53 +1,40 @@
 {
     "config": {
-        "flow_title": "Inicio de sesión Conga 4690",
+        "flow_title": "Cecotec Conga 4690",
         "step": {
-            "user": {
-                "title": "Cecotec Conga 4690",
-                "description": "¿Cómo debe hablar Home Assistant con el robot?",
-                "menu_options": {
-                    "login": "Nube de Cecotec (cuenta de la app oficial)",
-                    "local": "Local, sin la nube de Cecotec (robot con SSH)"
-                }
-            },
-            "login": {
-                "title": "Inicio de sesión Conga 4690",
-                "description": "Introduce las credenciales de la app Conga 4690.",
-                "data": {
-                    "username": "Usuario",
-                    "password": "Contraseña"
-                }
-            },
             "local": {
-                "title": "Modo local",
-                "description": "Home Assistant sustituye a la nube de Cecotec. El robot necesita SSH activo (el mismo acceso que usa el watchdog). Se cambia su /etc/hosts para que se conecte a este Home Assistant; mientras esté en modo local la app oficial deja de funcionar. Al borrar la integración se devuelve a la nube.",
+                "title": "Cecotec Conga 4690 (local)",
+                "description": "Home Assistant sustituye a la nube de Cecotec: el robot solo habla con este Home Assistant, por tu red. El robot necesita SSH (acceso root). Se cambia su /etc/hosts para que los servidores de Cecotec apunten a este Home Assistant, y la app oficial deja de funcionar mientras la integración esté instalada. Al borrar la integración el robot vuelve a la nube de Cecotec.",
                 "data": {
                     "host": "IP del robot",
-                    "ssh_password": "Contraseña SSH del robot (vacío = la de fábrica)",
+                    "ssh_password": "Contraseña SSH del robot (vacío = probar las de fábrica)",
                     "server_ip": "IP de este Home Assistant"
                 }
             },
             "reconfigure": {
-                "title": "Modo de conexión",
-                "description": "Cambia entre la nube de Cecotec y el modo local. Se conservan las entidades y su historial.",
+                "title": "Conexión con el robot",
+                "description": "Cambia la IP del robot, la contraseña SSH o la IP de este Home Assistant. Se conservan las entidades y su historial. Aquí también pasan a modo local las entradas del antiguo modo nube.",
                 "data": {
-                    "mode": "Modo",
                     "host": "IP del robot",
-                    "ssh_password": "Contraseña SSH del robot (vacío = la de fábrica)",
+                    "ssh_password": "Contraseña SSH del robot (vacío = probar las de fábrica)",
                     "server_ip": "IP de este Home Assistant"
                 }
             }
         },
         "error": {
-            "auth_error": "No se ha podido iniciar sesión o listar robots.",
-            "ssh_error": "No se ha podido conectar al robot por SSH. Revisa la IP y la contraseña.",
+            "ssh_error": "No se ha podido entrar en el robot por SSH. Revisa la IP y la contraseña.",
             "no_identity": "El robot no ha devuelto sus identificadores (device_config.ini).",
-            "cloud_credentials_missing": "Esta entrada no tiene guardada la cuenta de Cecotec; añade la integración de nuevo en modo nube.",
             "wrong_robot": "En esa IP ha respondido otro robot (el número de serie no coincide con esta entrada)."
         },
         "abort": {
             "already_configured": "Este robot ya está configurado.",
-            "reconfigure_successful": "Modo cambiado."
+            "reconfigure_successful": "Ajustes actualizados."
+        }
+    },
+    "issues": {
+        "cloud_removed": {
+            "title": "Cecotec Conga: se ha eliminado el modo nube",
+            "description": "La entrada \"{title}\" usaba la nube de Cecotec, que esta integración ya no admite (versión 3.0.0). Ve a Ajustes > Dispositivos y servicios > Cecotec Conga, elige ⋮ > Reconfigurar en esa entrada y escribe la IP del robot para pasarla a modo local; se conservan las entidades y su historial."
         }
     },
     "entity": {
