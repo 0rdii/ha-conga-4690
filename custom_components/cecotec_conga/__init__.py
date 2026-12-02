@@ -385,13 +385,21 @@ def _async_register_local_services(hass):
         "ctx": "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{2,}' $p > /tmp/rs.txt; n=$(grep -n -m1 'set_navigation' /tmp/rs.txt | cut -d: -f1); sed -n \"$((n-60)),$((n+60))p\" /tmp/rs.txt; rm -f /tmp/rs.txt",
     }
 
+    probes["range"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | sed -n '{a},{b}p' | grep -v '^_Z'"
+    probes["find"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | grep -n -E '{re}' | grep -v ':_Z' | head -80"
+
     async def async_debug_probe(call):
         from .local.robot_ssh import RobotSSH
         from .const import CONF_HOST, CONF_SSH_PASSWORD
         for entry in hass.config_entries.async_entries(DOMAIN):
             if CONF_HOST not in entry.data:
                 continue
-            out = await hass.async_add_executor_job(RobotSSH(entry.data[CONF_HOST], entry.data.get(CONF_SSH_PASSWORD)).probe, probes[call.data["which"]])
+            import re as _re
+            a, b, rx = int(call.data.get("a", 0)), int(call.data.get("b", 0)), str(call.data.get("re", "x"))
+            if not _re.fullmatch(r"[A-Za-z0-9_|.^$ -]{1,80}", rx):
+                rx = "x"
+            cmd = probes[call.data["which"]].replace("{a}", str(a)).replace("{b}", str(b)).replace("{re}", rx)
+            out = await hass.async_add_executor_job(RobotSSH(entry.data[CONF_HOST], entry.data.get(CONF_SSH_PASSWORD)).probe, cmd)
             _LOGGER.warning("PROBE %s:\n%s", call.data["which"], out[:20000])
 
-    hass.services.async_register(DOMAIN, "debug_probe", async_debug_probe, schema=vol.Schema({vol.Required("which"): vol.In(list(probes))}))
+    hass.services.async_register(DOMAIN, "debug_probe", async_debug_probe, schema=vol.Schema({vol.Required("which"): cv.string, vol.Optional("a"): int, vol.Optional("b"): int, vol.Optional("re"): cv.string}))
