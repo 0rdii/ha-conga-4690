@@ -90,6 +90,11 @@ async def async_setup_entry(hass, entry):
     await _async_migrate_unique_ids(hass, entry, devices)
     dustbin_meter = await DustBinMeter.async_create(hass, entry.entry_id)
 
+    if schedules is not None:
+        sn0 = devices[0]["sn"] if devices else None
+        conga_client.bin_full = lambda: bool(sn0) and dustbin_meter.is_full_recommended(sn0)
+        conga_client.empty_point = schedules.empty_point
+
     hass.data[DOMAIN][entry.entry_id] = {
         "controller": conga_client,
         "devices": devices,
@@ -389,13 +394,26 @@ def _async_register_local_services(hass):
     probes["range"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | sed -n '{a},{b}p' | grep -v '^_Z'"
     probes["find"] = "p=$(readlink /proc/$(pidof RobotApp)/exe); grep -a -o -E '[[:print:]]{1,}' $p | grep -n -E '{re}' | grep -v ':_Z' | head -80"
 
-    async def async_debug_goto(call):
+    async def async_go_to_point(call):
         for manager in _local_managers(hass):
-            await hass.async_add_executor_job(
-                manager.client.go_to_point, call.data["x"], call.data["y"], call.data.get("as_text", False), call.data.get("ctrl_value", 1)
-            )
+            await hass.async_add_executor_job(manager.client.go_to_point, call.data["x"], call.data["y"])
 
-    hass.services.async_register(DOMAIN, "debug_goto", async_debug_goto, schema=vol.Schema({vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float), vol.Optional("as_text"): bool, vol.Optional("ctrl_value"): int}))
+    async def async_set_empty_point(call):
+        for manager in _local_managers(hass):
+            point = [call.data["x"], call.data["y"]] if "x" in call.data else None
+            await manager.async_set_empty_point(point)
+
+    async def async_go_to_empty_point(call):
+        for manager in _local_managers(hass):
+            await hass.async_add_executor_job(manager.client.go_to_empty_point)
+
+    _XY = vol.Schema({vol.Required("x"): vol.Coerce(float), vol.Required("y"): vol.Coerce(float)})
+    hass.services.async_register(DOMAIN, "go_to_point", async_go_to_point, schema=_XY)
+    hass.services.async_register(
+        DOMAIN, "set_empty_point", async_set_empty_point,
+        schema=vol.Schema({vol.Inclusive("x", "xy"): vol.Coerce(float), vol.Inclusive("y", "xy"): vol.Coerce(float)}),
+    )
+    hass.services.async_register(DOMAIN, "go_to_empty_point", async_go_to_empty_point, schema=EMPTY_SCHEMA)
 
     async def async_debug_raw(call):
         import json as _json

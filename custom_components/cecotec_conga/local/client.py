@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 from ..conga import (
     METHOD_GET_STATUS,
@@ -30,6 +30,11 @@ ZONES_SETTLE = 8.0  # map frames older than this after a change are ignored (the
 ZONES_MAX_TRIES = 3
 MAPPING_SAVE_WINDOW = 4 * 3600  # a new map reported this long after "map again" is kept
 NEW_ROOM_WINDOW = 120
+FAULT_GO_HOME = 2102  # finished, heading to the base
+FAULT_CHARGING = 2103
+FAULT_CHARGE_DONE = 2105
+PARK_WINDOW = 15 * 60  # seconds a trip to a point may take
+UNDOCK_DELAY = 8  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
@@ -69,6 +74,13 @@ class CongaLocal(Conga):
         self._mapping_started = 0.0
         self._mapping_replace = 0
         self._last_save_sent = 0.0
+        # Going to a point and staying there (the robot heads home on arrival).
+        self.empty_point: list[float] | None = None
+        self.bin_full: Callable[[], bool] = lambda: False
+        self._park: dict[str, Any] | None = None
+        self.parked = False
+        self._last_fault = 0
+        self._bin_trip_done = False
         server.on_status = self._on_status
         server.on_map = self._on_map
         server.on_ack = self._on_ack
@@ -115,6 +127,10 @@ class CongaLocal(Conga):
 
     # ----------------------------------------------------------- status
     def _on_status(self, data: dict[str, Any]) -> None:
+        try:
+            self._watch_trip(data)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("Error following the trip to the emptying point")
         with self._status_lock:
             merged = self._merge_with_last_status(data)
             self._last_live_status = time.time()
@@ -577,3 +593,83 @@ class CongaLocal(Conga):
         px: Any = f"{float(x):.3f}" if as_text else round(float(x), 3)
         py: Any = f"{float(y):.3f}" if as_text else round(float(y), 3)
         self._send({"control": "set_navigation", "mapid": self.map_id(), "ctrl_value": int(ctrl_value), "point_x": px, "point_y": py})
+
+    # ------------------------------------------------- going to a point
+    def go_to_point(self, x: float, y: float) -> None:
+        """Send the robot to a point of the map and keep it there.
+
+        The robot refuses set_navigation while charging, so it first leaves the
+        base (start) and gets the point a few seconds later. When it arrives it
+        starts heading home (fault 2102): that is cancelled, so it waits there.
+        """
+        if not self._server.robot_connected:
+            raise CongaError("The robot is not connected to the local cloud")
+        self._park = {"x": float(x), "y": float(y), "until": time.monotonic() + PARK_WINDOW, "sent": 0.0}
+        self.parked = False
+        if self._last_fault in (FAULT_CHARGING, FAULT_CHARGE_DONE):
+            self._send({"control": "set_mode", "mapid": 0, "type": 0, "value": 1})
+            timer = threading.Timer(UNDOCK_DELAY, self._send_navigation)
+            timer.daemon = True
+            timer.start()
+        else:
+            self._send_navigation()
+
+    def go_to_empty_point(self) -> None:
+        if not self.empty_point:
+            raise CongaError("No emptying point set")
+        self.go_to_point(*self.empty_point)
+
+    def release(self) -> None:
+        """Back to the base after waiting at a point."""
+        self._park = None
+        if self.parked:
+            self.parked = False
+            self._send({"control": "set_mode", "mapid": 0, "type": 3, "value": 1})
+
+    def _send_navigation(self) -> None:
+        park = self._park
+        if not park:
+            return
+        park["sent"] = time.monotonic()
+        self._send(
+            {
+                "control": "set_navigation",
+                "mapid": self.map_id(),
+                "ctrl_value": 1,
+                "point_x": round(park["x"], 3),
+                "point_y": round(park["y"], 3),
+            }
+        )
+
+    def _watch_trip(self, data: dict[str, Any]) -> None:
+        raw = data.get("faultCode", data.get("fault"))
+        if raw is None:
+            return
+        try:
+            fault = int(raw)
+        except (TypeError, ValueError):
+            return
+        previous, self._last_fault = self._last_fault, fault
+        if fault == previous:
+            return
+        now = time.monotonic()
+        park = self._park
+        if park and now > park["until"]:
+            self._park = park = None
+        if fault == FAULT_GO_HOME:
+            if park and park["sent"] and now - park["sent"] > 2:
+                # Arrived (or gave up): stay here instead of going home.
+                _LOGGER.info("Robot reached the point; waiting there")
+                self._park = None
+                self.parked = True
+                self._server.send({"control": "set_mode", "mapid": 0, "type": 3, "value": 0})
+                return
+            if not park and not self._bin_trip_done and self.empty_point and self.bin_full():
+                # Cleaning finished with a full dust bin: go to the emptying point.
+                _LOGGER.info("Dust bin full: going to the emptying point instead of the base")
+                self._bin_trip_done = True
+                self.go_to_point(*self.empty_point)
+                return
+        if fault in (FAULT_CHARGING, FAULT_CHARGE_DONE):
+            self.parked = False
+            self._bin_trip_done = False

@@ -304,6 +304,10 @@ class CongaVacuumDustBinResetButton(ButtonEntity, CongaEntity):
         if self._dustbin_meter is None:
             return
         await self._dustbin_meter.async_reset(self._sn)
+        # If the robot is waiting at the emptying point, send it home.
+        controller = self._conga_data.get("controller")
+        if getattr(controller, "parked", False):
+            await self._hass.async_add_executor_job(controller.release)
 
 
 def _current_mode(conga_client, sn: str) -> str:

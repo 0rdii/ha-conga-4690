@@ -293,4 +293,6 @@ class CongaSchedulesSensor(SensorEntity):
             "rooms": self._manager.rooms(),
             "options": self._manager.options,
             "synced": self._manager.synced,
+            "empty_point": self._manager.empty_point,
+            "parked": self._manager.client.parked,
         }
