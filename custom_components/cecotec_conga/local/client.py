@@ -710,6 +710,8 @@ class CongaLocal(Conga):
         """On arrival the robot cleans a square around the point (spot mode);
         stop it as soon as it is there, so it just waits."""
         park = self._park
+        if park and park.get("sent"):
+            _LOGGER.debug("Trip: robot at %s, target (%.2f, %.2f)", pos, park["x"], park["y"])
         if not park or not park.get("sent") or not pos or pos.get("x") is None:
             return
         if time.monotonic() - park["sent"] < 3:

@@ -418,6 +418,7 @@ class LocalCloudServer:
                 {"code": 0, "traceId": trace, "service": "sweeper-robot-center/device/report_data", "result": True},
             )
             if isinstance(data, dict):
+                _LOGGER.debug("report_data %s", str(data)[:500])
                 self._apply_status(data)
             return
         if service.endswith("transmit/to_bind"):
@@ -434,6 +435,7 @@ class LocalCloudServer:
                 except Exception:  # noqa: BLE001
                     _LOGGER.exception("Ack callback failed")
             return
+        _LOGGER.debug("Other message %s: %s", service, payload[:400])
         self._reply(conn, {"code": 0, "traceId": trace, "service": service.split("?")[0], "result": True})
 
     def _login_response(self, trace: str) -> dict[str, Any]:
