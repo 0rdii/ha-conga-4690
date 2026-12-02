@@ -1,13 +1,18 @@
-if (!window.__rbEd || window.__rbEd.v !== 18) {
+if (!window.__rbEd || window.__rbEd.v !== 19) {
   const H = () => document.querySelector('home-assistant').hass;
-  const SENS = 'sensor.salon_rufus_horarios';
+  // The card's entity is the robot's Schedules sensor; the map is the image
+  // entity of the same device (or variables.map_entity).
+  const SENS = (entity && entity.entity_id) || 'sensor.conga_schedules';
+  const devOf = id => ((H().entities || {})[id] || {}).device_id;
+  const MAPE = (variables && variables.map_entity)
+    || Object.keys(H().entities || {}).find(id => id.startsWith('image.') && devOf(id) && devOf(id) === devOf(SENS))
+    || 'image.conga_map';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
   const DN = { lun: 'L', mar: 'M', mie: 'X', jue: 'J', vie: 'V', sab: 'S', dom: 'D' };
   const FAN = [['Apagado', 'mdi:fan-off'], ['Eco', 'mdi:leaf'], ['Normal', 'mdi:fan'], ['Turbo', 'mdi:fan-plus']];
   const WAT = [['Apagado', 'mdi:water-off', 10], ['Bajo', 'mdi:water-outline', 11], ['Medio', 'mdi:water', 12], ['Alto', 'mdi:waves', 13]];
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const attrs = () => (H().states[SENS] || { attributes: {} }).attributes;
-  const MAPE = 'image.salon_rufus_mapa';
   const mapA = () => (H().states[MAPE] || { attributes: {} }).attributes;
   const MAT = [[1, 'Suave'], [2, 'Baldosa'], [3, 'Madera'], [4, 'Alfombra']];
   // Affine transform metres <-> image pixels from the 3 calibration points.
@@ -25,7 +30,7 @@ if (!window.__rbEd || window.__rbEd.v !== 18) {
     return { toPx, toM };
   };
   const ed = {
-    v: 18, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 19, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
