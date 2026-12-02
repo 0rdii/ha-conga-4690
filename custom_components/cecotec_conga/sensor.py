@@ -298,4 +298,5 @@ class CongaSchedulesSensor(SensorEntity):
             "empty_point": self._manager.empty_point,
             "parked": self._manager.client.parked,
             "empty_point_only_when": self._manager.empty_point_conditions,
+            "spot_half": self._manager.spot_half,
         }

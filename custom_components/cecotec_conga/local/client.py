@@ -37,9 +37,7 @@ PARK_WINDOW = 15 * 60  # seconds a trip to a point may take
 UNDOCK_DELAY = 8
 WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
 WAIT_MIN_BATTERY = 20
-ARRIVE_RADIUS = 0.3  # metres from the point that count as arrived
-TRIP_POLL_SECONDS = 2
-NAV_WORK_MODE = 7  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
+SPOT_HALF_SIDE = 0.75  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
@@ -85,6 +83,7 @@ class CongaLocal(Conga):
         # Extra conditions for the automatic trip (someone home, notice hours...).
         self.trip_allowed: Callable[[], bool] = lambda: True
         self._parked_since = 0.0
+        self.spot_half = SPOT_HALF_SIDE
         self._park: dict[str, Any] | None = None
         self.parked = False
         self._last_fault = 0
@@ -247,7 +246,6 @@ class CongaLocal(Conga):
         ]
         self._zones_from_frame(zones)
         self._name_new_room(decoded)
-        self._check_arrival(decoded.get("robot_world"))
         # Room names and ids come from the robot's own map in local mode.
         rooms = {
             str(room["name"]): int(room["id"])
@@ -619,7 +617,17 @@ class CongaLocal(Conga):
         """
         if not self._server.robot_connected:
             raise CongaError("The robot is not connected to the local cloud")
-        self._park = {"x": float(x), "y": float(y), "until": time.monotonic() + PARK_WINDOW, "sent": 0.0}
+        # On arrival the robot cleans a square around the target and ends at its
+        # corner that the dashboard map shows bottom-right (robot x smaller,
+        # y larger). Aim at the centre that puts that corner on the point.
+        half = self.spot_half
+        self._park = {
+            "x": float(x) + half,
+            "y": float(y) - half,
+            "point": [float(x), float(y)],
+            "until": time.monotonic() + PARK_WINDOW,
+            "sent": 0.0,
+        }
         self.parked = False
         if self._last_fault in (FAULT_CHARGING, FAULT_CHARGE_DONE):
             self._send({"control": "set_mode", "mapid": 0, "type": 0, "value": 1})
@@ -646,7 +654,6 @@ class CongaLocal(Conga):
         if not park:
             return
         park["sent"] = time.monotonic()
-        threading.Thread(target=self._follow_trip, args=(park,), daemon=True).start()
         self._send(
             {
                 "control": "set_navigation",
@@ -665,22 +672,10 @@ class CongaLocal(Conga):
             fault = int(raw)
         except (TypeError, ValueError):
             return
-        now = time.monotonic()
-        park = self._park
-        # Arrived: in navigation mode (7) the robot starts cleaning a square
-        # around the point, and cleanTime / cleanSize begin to count. Stop it.
-        if park and park.get("sent") and now - park["sent"] > 3 and _int(data.get("workMode")) == NAV_WORK_MODE:
-            if _int(data.get("cleanTime")) > 0 or _int(data.get("cleanSize")) > 0:
-                _LOGGER.info("Robot at the point (it started its cleaning square): stopping it there")
-                self._park = None
-                self.parked = True
-                self._parked_since = now
-                self._last_fault = fault
-                self._server.send({"control": "set_mode", "mapid": 0, "type": 4, "value": 2})
-                return
         previous, self._last_fault = self._last_fault, fault
         if fault == previous:
             return
+        now = time.monotonic()
         park = self._park
         if park and now > park["until"]:
             self._park = park = None
@@ -711,32 +706,6 @@ class CongaLocal(Conga):
             _LOGGER.info("Stopped waiting at the emptying point (battery %s%%, %d min): back to the base", battery, waited // 60)
             self.parked = False
             self._send({"control": "set_mode", "mapid": 0, "type": 3, "value": 1})
-
-    def _follow_trip(self, park: dict[str, Any]) -> None:
-        """Ask for the map often during the trip, to see where the robot is."""
-        while self._park is park and time.monotonic() < park["until"]:
-            time.sleep(TRIP_POLL_SECONDS)
-            if self._park is park and self._server.robot_connected:
-                self._server.request_map()
-
-    def _check_arrival(self, pos: dict[str, Any] | None) -> None:
-        """On arrival the robot cleans a square around the point (spot mode);
-        stop it as soon as it is there, so it just waits."""
-        park = self._park
-        if park and park.get("sent"):
-            _LOGGER.debug("Trip: robot at %s, target (%.2f, %.2f)", pos, park["x"], park["y"])
-        if not park or not park.get("sent") or not pos or pos.get("x") is None:
-            return
-        if time.monotonic() - park["sent"] < 3:
-            return
-        dist = ((float(pos["x"]) - park["x"]) ** 2 + (float(pos["y"]) - park["y"]) ** 2) ** 0.5
-        if dist > ARRIVE_RADIUS:
-            return
-        _LOGGER.info("Robot at the point (%.2f m away): stopping it there", dist)
-        self._park = None
-        self.parked = True
-        self._parked_since = time.monotonic()
-        self._server.send({"control": "set_mode", "mapid": 0, "type": 4, "value": 2})
 
 
 def _int(value: Any) -> int:

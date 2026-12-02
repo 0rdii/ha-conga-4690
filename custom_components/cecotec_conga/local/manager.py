@@ -118,11 +118,22 @@ class ScheduleManager:
                 return False
         return True
 
-    async def async_set_empty_point(self, point: list[float] | None, only_when: list[str] | None = None) -> None:
+    @property
+    def spot_half(self) -> float:
+        from .client import SPOT_HALF_SIDE
+
+        return float(self._data.get("spot_half") or SPOT_HALF_SIDE)
+
+    async def async_set_empty_point(
+        self, point: list[float] | None, only_when: list[str] | None = None, square_half: float | None = None
+    ) -> None:
         self._data["empty_point"] = [round(float(point[0]), 3), round(float(point[1]), 3)] if point else None
         if only_when is not None:
             self._data["empty_point_only_when"] = list(only_when)
+        if square_half is not None:
+            self._data["spot_half"] = round(float(square_half), 2)
         self.client.empty_point = self._data["empty_point"]
+        self.client.spot_half = self.spot_half
         await self._store.async_save(self._data)
         self._notify()
 

@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 14) {
+if (!window.__rbEd || window.__rbEd.v !== 15) {
   const H = () => document.querySelector('home-assistant').hass;
   const SENS = 'sensor.salon_rufus_horarios';
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
@@ -25,7 +25,7 @@ if (!window.__rbEd || window.__rbEd.v !== 14) {
     return { toPx, toM };
   };
   const ed = {
-    v: 14, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 15, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -451,6 +451,10 @@ if (!window.__rbEd || window.__rbEd.v !== 14) {
       const ep = this.mtool === 'empty' && this.mpts.length ? this.mpts[this.mpts.length - 1] : attrs().empty_point;
       if (ep) {
         const [x, y] = tf.toPx(ep[0], ep[1]), r1 = (10 / sc).toFixed(2), r2 = (3.5 / sc).toFixed(2);
+        // the square the robot cleans on arrival; it ends on its corner = the point
+        const hs = Number(attrs().spot_half || 0.75), cx = ep[0] + hs, cy = ep[1] - hs;
+        const sq = [[cx - hs, cy - hs], [cx + hs, cy - hs], [cx + hs, cy + hs], [cx - hs, cy + hs]];
+        shapes += `<polygon points="${pts(sq)}" fill="#c9a227" fill-opacity=".08" stroke="#c9a227" stroke-width="2" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>`;
         shapes += `<circle cx="${x}" cy="${y}" r="${r1}" fill="#c9a227" stroke="#000" stroke-width="2" vector-effect="non-scaling-stroke"/><circle cx="${x}" cy="${y}" r="${r2}" fill="#000"/>`;
       }
       if (this.mpts.length && this.mtool !== 'empty') {
@@ -517,7 +521,7 @@ if (!window.__rbEd || window.__rbEd.v !== 14) {
         const A = mapA(); const mrooms = A.rooms || rooms; const zones = this.curZones();
         const rname = id => (mrooms.find(r => r.id === id) || {}).name || ('Habitación ' + id);
         const TOOLS = [['wall', 'Pared invisible', 'mdi:wall', '#e07a73'], ['nogo', 'Zona prohibida', 'mdi:cancel', '#e07a73'], ['nomop', 'Zona sin fregar', 'mdi:water-off', '#4fb5a8'], ['split', 'Nueva habitación', 'mdi:vector-square-plus', '#d4a95f'], ['empty', 'Punto de vaciado', 'mdi:delete-variant', '#c9a227']];
-        const help = { wall: 'Toca el principio y el final de la pared en el mapa. Pellizca para ampliar y arrastra con dos dedos para moverte.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', empty: 'Toca en el mapa dónde quieres que Rufus te espere cuando el depósito esté lleno (por ejemplo, junto al cubo de basura). Se marca con un círculo dorado.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
+        const help = { wall: 'Toca el principio y el final de la pared en el mapa. Pellizca para ampliar y arrastra con dos dedos para moverte.', nogo: 'Toca dos esquinas opuestas de la zona prohibida.', nomop: 'Toca dos esquinas opuestas de la zona donde no debe fregar.', empty: 'Toca en el mapa dónde quieres que Rufus te espere cuando el depósito esté lleno (por ejemplo, junto al cubo de basura). Se marca con un círculo dorado; el recuadro de puntos es lo que limpia al llegar antes de pararse en el círculo.', split: 'Elige la habitación que quieres partir, toca dos puntos en el mapa para la línea de corte y escribe el nombre de la habitación nueva.' };
         const tools = TOOLS.map(t => this.chip(t[1], t[2], this.mtool === t[0], `window.__rbEd.mapTool('${t[0]}')`, t[3], 58)).join('');
         const btnS = (bg, col) => `cursor:pointer;height:44px;padding:0 16px;border-radius:12px;background:${bg};color:${col || '#fff'};font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px`;
         const splitBox = this.mtool === 'split' ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${mrooms.map(r => this.chip(r.name, '', this.mroom === r.id, `window.__rbEd.mroom=${r.id};window.__rbEd.render()`, '#d4a95f', 40)).join('')}</div>

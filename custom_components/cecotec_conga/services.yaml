@@ -260,6 +260,15 @@ set_empty_point:
   name: Set emptying point (local mode)
   description: Where the robot waits when the dust bin is full and it finishes cleaning. Without x and y, the point is removed (unless only only_when is given).
   fields:
+    square_half:
+      name: Arrival square half side (m)
+      description: On arrival the robot cleans a square around its target and ends at one corner; the target is moved so that corner is the point. Default 0.75.
+      selector:
+        number:
+          min: 0
+          max: 2
+          step: 0.05
+          mode: box
     only_when:
       name: Only when
       description: The automatic trip only happens while all these entities are on (for example someone home and notice hours). Empty list = always.
