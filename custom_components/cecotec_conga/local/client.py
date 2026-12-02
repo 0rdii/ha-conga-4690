@@ -34,14 +34,15 @@ FAULT_GO_HOME = 2102  # finished, heading to the base
 FAULT_CHARGING = 2103
 FAULT_CHARGE_DONE = 2105
 PARK_WINDOW = 15 * 60  # seconds a trip to a point may take
-UNDOCK_DELAY = 8
+UNDOCK_DELAY = 8  # seconds from "start" until the robot is off the base
 WAIT_MAX_SECONDS = 3 * 3600  # waiting at the emptying point at most this long
-WAIT_MIN_BATTERY = 20
+WAIT_MIN_BATTERY = 20  # or until the battery drops to this (%)
 NAV_WORK_MODE = 7
-SPOT_HALF_SIDE = 0.75
-# Measured on a 4690 (two tries): the end corner sits about 0.25 m from the
-# square centre in y, not a full half side.
-SPOT_DY = 0.25  # metres from the centre of the robot's arrival square to its side  # or until the battery drops to this (%)  # seconds from "start" until the robot is off the base
+# On arrival the robot cleans a square around its target and stops at one
+# corner. Offsets (metres) from the point to the target so that corner is the
+# point; measured on a 4690.
+SPOT_HALF_SIDE = 0.75  # x
+SPOT_DY = 0.25  # y
 # The robot only keeps out of areas: a two-point "wall" is stored but has no
 # area, so it is ignored while cleaning. A wall is sent as a thin no-go strip.
 WALL_HALF_WIDTH = 0.05  # metres each side of the line (10 cm strip = two map cells)
