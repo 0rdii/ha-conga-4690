@@ -77,7 +77,8 @@ def normalize_plan(plan: dict[str, Any], room_names: dict[int, str]) -> dict[str
         "enable": bool(plan.get("enable", True)),
         "time": "%02d:%02d" % divmod(_minutes(plan.get("time", "10:00")), 60),
         "days": days_from_mask(weekday_mask(plan.get("days"))),
-        "rooms": sorted(set(rooms)),
+        # The order of the list is the cleaning order.
+        "rooms": list(dict.fromkeys(rooms)),
         "fan": max(0, min(int(plan.get("fan", 2)), 3)),
         "water": max(10, min(int(plan.get("water", 10)), 13)),
         "twice": bool(plan.get("twice", False)),
@@ -128,7 +129,7 @@ def from_order(order: dict[str, Any], room_count: int) -> dict[str, Any]:
     """A schedule saved in the robot (for example by the Cecotec app) as a plan."""
     minutes = int(order.get("day_time") or 0)
     room_per = order.get("roomPer") or []
-    rooms = sorted({int(r["room_id"]) for r in room_per if r.get("room_id") is not None})
+    rooms = list(dict.fromkeys(int(r["room_id"]) for r in room_per if r.get("room_id") is not None))
     first = room_per[0] if room_per else {}
     name = order.get("order_name") or f"Horario {order.get('orderid')}"
     return {
@@ -137,8 +138,9 @@ def from_order(order: dict[str, Any], room_count: int) -> dict[str, Any]:
         "enable": bool(order.get("enable", 1)),
         "time": "%02d:%02d" % divmod(minutes % 1440, 60),
         "days": days_from_mask(order.get("weekday") or 0),
-        # A plan with every room is shown as "whole house".
-        "rooms": [] if room_count and len(rooms) >= room_count else rooms,
+        # A plan with every room in the default order is shown as "whole house";
+        # with a custom order the list is kept so the order is not lost.
+        "rooms": [] if room_count and len(rooms) >= room_count and rooms == sorted(rooms) else rooms,
         "fan": int(first.get("windpower", 2) or 0),
         "water": int(first.get("waterlevel", 10) or 10),
         "twice": bool(first.get("twiceclean")),
@@ -155,7 +157,7 @@ def signature(order: dict[str, Any]) -> tuple:
         int(order.get("enable", 1) or 0),
         int(order.get("weekday") or 0),
         int(order.get("day_time") or 0),
-        tuple(sorted(int(r.get("room_id") or 0) for r in room_per)),
+        tuple(int(r.get("room_id") or 0) for r in room_per),
         int(first.get("windpower", 0) or 0),
         int(first.get("waterlevel", 10) or 10),
         int(first.get("twiceclean", 0) or 0),

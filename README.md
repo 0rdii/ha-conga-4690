@@ -32,7 +32,7 @@ Home Assistant takes the place of the Cecotec servers: the robot talks only to y
 - **Mopping water level**, cleaning status, battery, cleaned area and time, current map and room.
 - **Live map** as an image entity, drawn from the robot's own map (rooms in colour, walls and zones on top).
 - **Schedules** kept in Home Assistant and copied into the robot, which runs them on its own. Schedules already saved in the robot are imported the first time.
-- **Clean selected rooms now**, clean twice, carpet turbo and do-not-disturb hours.
+- **Clean selected rooms now, in the order you choose**, clean twice, carpet turbo and do-not-disturb hours.
 - **Virtual walls, no-go zones and no-mop zones**, stored in the robot, with a backup in Home Assistant that is restored if the robot loses them.
 - **Rooms**: rename, set the floor type, merge, split, create (by splitting) and delete (the floor joins a neighbouring room).
 - **Maps**: delete the map or build a new one.
@@ -113,8 +113,8 @@ All coordinates are in metres, in the robot's map coordinates (the image entity'
 
 | Service | Description |
 | --- | --- |
-| `cecotec_conga.set_schedules` | Replace all schedules (`plans`: name, time, days, rooms, fan, water, twice, enable). Stored in Home Assistant and copied to the robot. |
-| `cecotec_conga.clean_rooms` | Clean the given `rooms` (ids or names) now, optionally `twice`. |
+| `cecotec_conga.set_schedules` | Replace all schedules (`plans`: name, time, days, rooms in cleaning order, fan, water, twice, enable). Stored in Home Assistant and copied to the robot. |
+| `cecotec_conga.clean_rooms` | Clean the given `rooms` (ids or names) now, in that order, optionally `twice`. |
 | `cecotec_conga.set_cleaning_options` | Clean twice, carpet turbo, do-not-disturb hours. |
 | `cecotec_conga.set_zones` | Replace all virtual walls (2 points), no-go zones (`nogo`) and no-mop zones (`nomop`). |
 | `cecotec_conga.update_room` | Rename a room and/or set its floor type. |
