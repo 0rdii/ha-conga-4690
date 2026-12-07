@@ -87,8 +87,15 @@ def normalize_plan(plan: dict[str, Any], room_names: dict[int, str]) -> dict[str
     return normalized
 
 
-def to_order(plan: dict[str, Any], map_id: int, room_names: dict[int, str]) -> dict[str, Any]:
-    """setOrder6090 in the shape the 4690 already accepts from this integration."""
+def to_order(
+    plan: dict[str, Any], map_id: int, room_names: dict[int, str], virwalls: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """setOrder6090 in the shape the 4690 already accepts from this integration.
+
+    A scheduled clean does not use the walls and zones of the map: it only
+    keeps out of the ones stored in the schedule itself, so they go in
+    virwallList (same items as set_virwall).
+    """
     rooms = plan["rooms"] or sorted(room_names)
     room_per = [
         {
@@ -119,7 +126,7 @@ def to_order(plan: dict[str, Any], map_id: int, room_names: dict[int, str]) -> d
             "day_time": _minutes(plan["time"]),
             "mapid": int(map_id),
             "roomPer": room_per,
-            "virwallList": [],
+            "virwallList": list(virwalls or []),
             "arealist": [],
         },
     }

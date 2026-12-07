@@ -374,6 +374,23 @@ class CongaLocal(Conga):
             self._zones_map_id = self.map_id()
         self._push_zones()
 
+    def zone_items(self) -> list[dict[str, Any]]:
+        """Current walls and zones as set_virwall items (also used in schedules)."""
+        with self._zones_lock:
+            zones = self._zones_wanted if self._zones_wanted is not None else (self._zones or [])
+            zones = [z if "type" in z else self._zone_out(z) for z in zones]
+        return [
+            {
+                "PointList": [{"PointX": str(x), "PointY": str(y)} for x, y in zone["points_m"]],
+                "Type": zone["type"],
+                "name": zone.get("name", ""),
+                "Count": len(zone["points_m"]),
+                "ID": index + 1,
+                "area_type": 2,
+            }
+            for index, zone in enumerate(zones)
+        ]
+
     def _push_zones(self) -> None:
         with self._zones_lock:
             wanted = self._zones_wanted

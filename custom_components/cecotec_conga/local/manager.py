@@ -44,6 +44,7 @@ class ScheduleManager:
         self.hass = hass
         self.client = client
         self.signal = SIGNAL_SCHEDULES.format(entry_id)
+        self.entry_id = entry_id
         self._store = Store(hass, STORE_VERSION, f"cecotec_conga.{entry_id}.schedules")
         self._data: dict[str, Any] = {"initialized": False, "plans": [], "options": dict(DEFAULT_OPTIONS)}
         self.synced: bool | None = None  # None = robot copy not read yet
@@ -153,6 +154,20 @@ class ScheduleManager:
         self._notify()
 
     # ------------------------------------------------ walls and zones
+    @property
+    def voice_mode(self) -> str | None:
+        """Voice chosen for the robot's spoken messages (see local/voice.py)."""
+        return self._data.get("voice_mode")
+
+    async def async_set_voice(self, mode: str) -> None:
+        from .voice import async_apply_voice
+
+        entry = self.hass.config_entries.async_get_entry(self.entry_id)
+        await async_apply_voice(self.hass, entry, mode)
+        self._data["voice_mode"] = mode
+        await self._store.async_save(self._data)
+        self._notify()
+
     async def async_set_zones(self, zones: list[dict[str, Any]]) -> None:
         """Send walls and zones to the robot and keep a copy to restore them."""
         await self.hass.async_add_executor_job(self.client.set_zones, zones)
@@ -206,6 +221,14 @@ class ScheduleManager:
         robot = {signature(order) for order in orders}
         wanted = {signature(order["order"]) for order in desired}
         self.synced = robot == wanted
+        walls_sig = sorted(str(w["PointList"]) for w in (desired[0]["order"]["virwallList"] if desired else []))
+        if self.synced and desired and self._data.get("orders_walls") != walls_sig:
+            # Same schedules, but the walls and zones changed (or were never
+            # sent with them): write the schedules again so they carry them.
+            self._data["orders_walls"] = walls_sig
+            await self._store.async_save(self._data)
+            await self.hass.async_add_executor_job(self._push, desired, [])
+            return
         self._notify()
         if self.synced:
             self._push_attempts = 0
@@ -221,7 +244,8 @@ class ScheduleManager:
     def _desired_orders(self) -> list[dict[str, Any]]:
         names = self.client.room_names()
         map_id = self.client.map_id()
-        return [to_order(plan, map_id, names) for plan in self._data["plans"]]
+        walls = self.client.zone_items()
+        return [to_order(plan, map_id, names, walls) for plan in self._data["plans"]]
 
     def _push(self, desired: list[dict[str, Any]], stale: list[int]) -> None:
         for order_id in stale:

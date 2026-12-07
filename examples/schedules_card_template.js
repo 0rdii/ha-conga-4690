@@ -1,4 +1,4 @@
-if (!window.__rbEd || window.__rbEd.v !== 20) {
+if (!window.__rbEd || window.__rbEd.v !== 21) {
   const H = () => document.querySelector('home-assistant').hass;
   // The card's entity is the robot's Schedules sensor; the map is the image
   // entity of the same device (or variables.map_entity).
@@ -7,6 +7,10 @@ if (!window.__rbEd || window.__rbEd.v !== 20) {
   const MAPE = (variables && variables.map_entity)
     || Object.keys(H().entities || {}).find(id => id.startsWith('image.') && devOf(id) && devOf(id) === devOf(SENS))
     || 'image.conga_map';
+  // Voice selector: the select entity of the same device that offers "Silencio".
+  const VOICEE = () => (variables && variables.voice_entity)
+    || Object.keys(H().entities || {}).find(id => id.startsWith('select.') && devOf(id) && devOf(id) === devOf(SENS) && ((H().states[id] || {}).attributes || {}).options && H().states[id].attributes.options.includes('Silencio'));
+  const VOICES = [['Personalizada', 'mdi:account-voice'], ['Inglés', 'mdi:alpha-e-circle-outline'], ['Mandarín', 'mdi:alpha-m-circle-outline'], ['Solo pitido', 'mdi:bell-ring-outline'], ['Silencio', 'mdi:volume-off']];
   const ORD = ['lun', 'mar', 'mie', 'jue', 'vie', 'sab', 'dom'];
   const DN = { lun: 'L', mar: 'M', mie: 'X', jue: 'J', vie: 'V', sab: 'S', dom: 'D' };
   const FAN = [['Apagado', 'mdi:fan-off'], ['Eco', 'mdi:leaf'], ['Normal', 'mdi:fan'], ['Turbo', 'mdi:fan-plus']];
@@ -30,7 +34,7 @@ if (!window.__rbEd || window.__rbEd.v !== 20) {
     return { toPx, toM };
   };
   const ed = {
-    v: 20, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
+    v: 21, tab: 'plans', sel: -1, draft: null, roomSel: [], twiceNow: false, opts: null, msg: '', el: null,
     host: null,
     area() {
       // Over the right column of the dashboard, but always inside the screen.
@@ -107,6 +111,15 @@ if (!window.__rbEd || window.__rbEd.v !== 20) {
       let [h, m] = String(this.opts[k] || '00:00').split(':').map(Number);
       if (part === 'h') h = (h + d + 24) % 24; else { m = (m + d * 15 + 60) % 60; }
       this.opts[k] = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+      this.render();
+    },
+    async setVoice(opt) {
+      const id = VOICEE(); if (!id) { this.msg = '⚠️ No encuentro el selector de voz'; this.render(); return; }
+      this.msg = 'Cambiando la voz…'; this.render();
+      try {
+        await Promise.race([H().callService('select', 'select_option', { entity_id: id, option: opt }), new Promise((_, rej) => setTimeout(() => rej(new Error('El robot no responde.')), 30000))]);
+        this.msg = '✔ Voz: ' + ((variables && variables.voice_custom_label && opt === 'Personalizada') ? variables.voice_custom_label : opt);
+      } catch (e) { this.msg = '⚠️ ' + (e.message || e); }
       this.render();
     },
     async callSvc(svc, data, ok) {
@@ -599,6 +612,7 @@ if (!window.__rbEd || window.__rbEd.v !== 20) {
               <div style="text-align:center">${this.label('Hasta')}${this.stepper(o.quiet_end || '08:00', "window.__rbEd.optStep.bind(window.__rbEd,'quiet_end','h')", "window.__rbEd.optStep.bind(window.__rbEd,'quiet_end','m')")}</div>
             </div>
             <div onpointerup="window.__rbEd.saveOpts()" style="cursor:pointer;height:52px;border-radius:14px;background:rgba(79,143,214,.25);border:1px solid #4f8fd6;font-weight:700;display:flex;align-items:center;justify-content:center;gap:8px"><ha-icon icon="mdi:content-save" style="--mdc-icon-size:22px"></ha-icon>Guardar opciones</div>
+            ${VOICEE() ? `<div style="font-size:17px;font-weight:700;margin-top:6px">Voz de los avisos</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">${VOICES.map(v => this.chip((variables && variables.voice_custom_label && v[0] === 'Personalizada') ? variables.voice_custom_label : v[0], v[1], ((H().states[VOICEE()] || {}).state) === v[0], `window.__rbEd.setVoice('${v[0]}')`, '#9b6fb5', 56)).join('')}</div>` : ''}
           </div></div>
           <div style="padding:12px 18px;border-top:1px solid rgba(255,255,255,.08);font-size:14px">${esc(this.msg) || 'Las opciones se guardan en Home Assistant y en el robot.'}</div>`;
       }
@@ -619,4 +633,4 @@ const more = plans.length > 3 ? '<div style="font-size:12px;color:var(--secondar
 const btn = (ic, l, act, col) => '<div onpointerup="' + act + '" style="cursor:pointer;flex:1;height:46px;border-radius:12px;background:rgba(255,255,255,.07);display:flex;align-items:center;justify-content:center;gap:6px;font-weight:700;font-size:13px"><ha-icon icon="' + ic + '" style="--mdc-icon-size:20px;color:' + col + '"></ha-icon>' + l + '</div>';
 return '<div style="display:flex;flex-direction:column;gap:6px;height:100%"><div style="font-size:18px;font-weight:700;display:flex;align-items:center;gap:8px"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:22px;color:#9b6fb5"></ha-icon>Horarios<span style="margin-left:auto;font-size:12px;font-weight:600">' + sync + '</span></div>'
  + '<div style="flex:1;overflow:hidden">' + (rows || '<div style="color:var(--secondary-text-color);font-size:14px;padding:10px 0">Sin horarios</div>') + more + '</div>'
- + '<div style="display:flex;gap:8px">' + btn('mdi:pencil', 'Editar horarios', "window.__rbEd.open('plans')", '#9b6fb5') + btn('mdi:map-marker-path', 'Mapa y zonas', "window.__rbEd.open('map')", '#e07a73') + '</div></div>';
+ + '<div style="display:flex;gap:8px">' + btn('mdi:pencil', 'Editar horarios', "window.__rbEd.open('plans')", '#9b6fb5') + btn('mdi:tune-variant', 'Opciones', "window.__rbEd.open('rooms')", '#4f8fd6') + btn('mdi:map-marker-path', 'Mapa y zonas', "window.__rbEd.open('map')", '#e07a73') + '</div></div>';

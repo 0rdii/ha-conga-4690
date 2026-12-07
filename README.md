@@ -18,6 +18,7 @@ Home Assistant takes the place of the Cecotec servers: the robot talks only to y
 - [Entities](#entities)
 - [Services](#services)
 - [Dashboard card (map, walls, zones, schedules)](#dashboard-card)
+- [Voice messages](#voice-messages)
 - [Emptying point](#emptying-point)
 - [Uninstalling](#uninstalling)
 - [Robot maintenance tools](#robot-maintenance-tools)
@@ -103,6 +104,7 @@ Entity names start with the robot's name and follow your Home Assistant language
 | Sensors *Current room*, *Current map*, *House*, *Map ID*, *Saved maps* | From the robot's map. |
 | Sensor *Schedules* | Number of schedules. Its attributes hold the schedules, rooms, cleaning options, emptying point and sync state (`synced: true` when the robot has the same schedules as Home Assistant). |
 | Binary sensor *Connected* | The robot is connected to Home Assistant. |
+| Select *Voz* | Voice for the robot's spoken messages: *Personalizada* (your own recordings), *Inglés*, *Mandarín*, *Solo pitido* or *Silencio*. See [Voice messages](#voice-messages). |
 | Image *Map* | The map. Attributes: `calibration_points`, `width`, `height`, `rooms` (with `neighbors`) and `zones`, so a dashboard can turn taps into robot coordinates. |
 
 The entities are refreshed by the robot's own status reports (local push), with a 30 s safety refresh.
@@ -141,6 +143,7 @@ data:
 - The robot only keeps out of *areas*: a two-point wall is stored but ignored while cleaning. The integration sends each wall as a 10 cm no-go strip along the line, which the robot respects.
 - The robot answers "OK" to every change but ignores one sent a few seconds after the previous. The integration spaces the commands, compares the robot's map with what was asked and sends the list again if needed.
 - Home Assistant keeps a copy of the walls and zones and sends it again when the robot reconnects and every 30 minutes (only for the same map).
+- A scheduled clean does **not** use the walls and zones of the map: the robot only keeps out of the ones stored inside each schedule. The integration copies the current walls and zones into every schedule, and writes the schedules again whenever you change them.
 
 ## Dashboard card
 
@@ -216,6 +219,22 @@ If you set an emptying point, when the bin is full and the robot finishes cleani
   ```
 
 - To protect the battery, while waiting the robot goes back to the base after 3 hours or when the battery drops to 20 %.
+
+## Voice messages
+
+The robot only ships voice files in English and Mandarin; with the language set to Spanish it falls back to a beep. The *Voz* select installs a small service on the robot (over SSH) that listens to the robot's own log and, for each spoken message, plays the chosen voice instead:
+
+| Option | What you hear |
+| --- | --- |
+| *Personalizada* | Your own recordings from `/mnt/UDISK/audio/custom/`, with the robot's file names (for example `sound_auto_clean_start.mp3`). Messages without a recording stay silent. |
+| *Inglés* / *Mandarín* | The robot's built-in voices. |
+| *Solo pitido* | Just the beep. |
+| *Silencio* | Nothing. |
+
+- The firmware beep is muted while a voice is active, so it does not cut the recordings.
+- Quiet hours set on the robot are respected.
+- Messages handled so far: start, pause, stop and finish cleaning, going home, stuck (wheel lifted), cannot find the base and locating. The service writes `/mnt/UDISK/log/conga_voice_bridge.log`, where messages without a recording show as `no recording`.
+- To add a recording, copy an MP3 with the robot's file name into `/mnt/UDISK/audio/custom/`.
 
 ## Uninstalling
 

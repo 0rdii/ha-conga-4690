@@ -168,6 +168,34 @@ class RobotSSH:
         finally:
             client.close()
 
+    def apply_voice(self, mode: str, bridge: str, init: str) -> None:
+        """Install or update the voice bridge and select its voice.
+
+        The bridge only adds a script and a boot service; RobotApp and its
+        configuration are left untouched.
+        """
+        client = self._connect()
+        try:
+            changed = False
+            for path, content in (
+                ("/mnt/UDISK/bin/conga_voice_bridge.sh", bridge),
+                ("/etc/init.d/conga_voice", init),
+            ):
+                if self._run(client, f"cat '{path}' 2>/dev/null") != content:
+                    self._run(client, "mkdir -p /mnt/UDISK/bin")
+                    self._write(client, path, content)
+                    self._run(client, f"chmod +x '{path}'")
+                    changed = True
+            self._run(client, "mkdir -p /mnt/UDISK/audio/custom /mnt/UDISK/config")
+            self._write(client, "/mnt/UDISK/config/conga_voice_mode", f"{mode}\n")
+            running = "conga_voice_bridge.sh" in self._run(
+                client, "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '"
+            )
+            if changed or not running:
+                self._run(client, "/etc/init.d/conga_voice enable; /etc/init.d/conga_voice stop; sleep 1; /etc/init.d/conga_voice start")
+        finally:
+            client.close()
+
     def restart_robotapp(self) -> None:
         client = self._connect()
         try:
